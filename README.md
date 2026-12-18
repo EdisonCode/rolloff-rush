@@ -22,11 +22,16 @@ npm start            # python3 -m http.server 8080
 
 ## Deploy
 
-Any static host works. Copy the folder as is:
+Live at <https://games.edisoncode.com> (also <https://rolloff-rush.pages.dev>).
 
-- **Cloudflare Pages**: create a project from this repo, no build command,
-  output directory `/`. Add `games.edisoncode.com` as a custom domain.
-- **GitHub Pages**: Settings → Pages → deploy from the `main` branch root.
+Cloudflare Pages project `rolloff-rush`, connected to this repo: every push to
+`main` deploys, and every pull request gets a preview URL. The build only copies
+the game files, so the README and tests are not served:
+
+- Build command: `mkdir -p dist && cp -r index.html css js dist/`
+- Output directory: `dist`
+
+Any other static host works the same way: serve `index.html`, `css/` and `js/`.
 
 ## How it is put together
 
