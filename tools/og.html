@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Roll-off Rush share image</title>
+<!--
+  Source for img/og.png, the link-preview image (LinkedIn, Slack, X...).
+  Regenerate with:  npm run og
+  The map is the optimizer's real Level 1 board, drawn from js/engine.js.
+-->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    font-family: Archivo, system-ui, sans-serif;
+    background: #1d4f91; color: #fff;
+    display: grid; grid-template-columns: 430px 1fr; gap: 40px; align-items: center;
+    padding: 56px 56px 48px 64px;
+  }
+  .copy { display: flex; flex-direction: column; height: 100%; }
+  .kicker { font-size: 26px; font-weight: 600; opacity: .85; margin: 0 0 14px; }
+  h1 { font-size: 92px; line-height: .95; font-weight: 800; margin: 0 0 26px; letter-spacing: -1px; }
+  .pitch { font-size: 32px; line-height: 1.18; font-weight: 600; margin: 0; }
+  .pitch b { color: #ffb4a6; }
+  .facts { margin-top: auto; display: flex; gap: 10px; flex-wrap: wrap; }
+  .facts span { background: rgb(255 255 255 / .14); border-radius: 999px; padding: 8px 16px; font-size: 22px; font-weight: 600; }
+  .url { font-size: 24px; opacity: .85; margin-top: 18px; }
+  .board { aspect-ratio: 3 / 2; position: relative; border-radius: 22px; overflow: hidden; background: #1a2636; box-shadow: 0 24px 60px rgb(0 0 0 / .35); }
+  svg { display: block; width: 100%; height: 100%; }
+  .tag {
+    position: absolute; left: 18px; top: 18px;
+    background: #e8452c; color: #fff; font-weight: 800; font-size: 22px;
+    padding: 10px 16px; border-radius: 12px;
+  }
+</style>
+</head>
+<body>
+  <div class="copy">
+    <p class="kicker">A free roll-off dispatch game</p>
+    <h1>Roll-off Rush</h1>
+    <p class="pitch">Build the board. Chain the cans. <b>Beat the optimizer.</b></p>
+    <div class="facts"><span>5 minutes</span><span>No sign-up</span><span>Open source</span></div>
+    <div class="url">games.edisoncode.com</div>
+  </div>
+  <div class="board">
+    <svg id="map" viewBox="0 0 240 160"></svg>
+    <div class="tag">Scored in dollars, against the machine</div>
+  </div>
+<script src="../js/engine.js"></script>
+<script>
+{
+  const E = window.DispatchEngine;
+  const S = 10;
+  const C = { land: '#1a2636', block: '#22324a', water: '#24496e', road: '#33435c', ink: '#eef1f5', card: '#172234',
+    D: '#2f6fd6', P: '#e07b24', E: '#148f84', alert: '#e8452c', trucks: ['#6fa3ec', '#f06c9b'] };
+  const LETTER = { D: 'D', P: 'P', E: 'S' };
+  const scn = E.makeScenario(E.LEVELS[0]);
+  const plan = E.optimize(scn);
+  const sims = plan.routes.map((r) => E.simulateTruck(scn, r));
+
+  const rng = E.mulberry32(42);
+  let blocks = '', trees = '';
+  for (let i = 0; i < 90; i++) {
+    const x = rng() * 236, y = rng() * 156, w = 3 + rng() * 5, h = 3 + rng() * 4;
+    blocks += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + h.toFixed(1) + '" rx=".8"/>';
+  }
+  for (let i = 0; i < 70; i++) trees += '<circle cx="' + (rng() * 240).toFixed(1) + '" cy="' + (rng() * 160).toFixed(1) + '" r="' + (1.4 + rng() * 1.6).toFixed(1) + '"/>';
+
+  const yard = E.FACILITIES.yard, tr = E.dumpById('T'), co = E.dumpById('C');
+  const lbl = 'paint-order="stroke" stroke="' + C.land + '" stroke-width="3" fill="' + C.ink + '" font-size="6.5" font-weight="800" text-anchor="middle"';
+  let h = '<rect x="-10" y="-10" width="260" height="180" fill="' + C.land + '"/>' +
+    '<path d="M-5 128 C40 110 70 150 118 132 S190 76 245 88" fill="none" stroke="' + C.water + '" stroke-width="7" stroke-linecap="round"/>' +
+    '<g stroke="' + C.road + '" stroke-width="3.2" stroke-linecap="round" fill="none"><path d="M0 96 H240"/><path d="M150 0 V160"/><path d="M60 90 L110 45 L215 125"/><path d="M20 0 L60 90 L40 160"/></g>' +
+    '<g fill="' + C.block + '">' + blocks + '</g><g fill="#7fa36f" opacity=".45">' + trees + '</g>';
+
+  sims.forEach((sim, ti) => {
+    for (const l of sim.legs) {
+      h += '<line x1="' + l.from.x * S + '" y1="' + l.from.y * S + '" x2="' + l.to.x * S + '" y2="' + l.to.y * S + '" stroke="' +
+        (l.dead ? C.alert : C.trucks[ti]) + '" stroke-width="' + (l.dead ? 1.1 : 2) + '"' + (l.dead ? ' stroke-dasharray="2.5 2"' : '') + ' stroke-linecap="round"/>';
+    }
+  });
+
+  h += '<g transform="translate(' + yard.x * S + ' ' + yard.y * S + ')">' +
+    '<rect x="-14" y="-9" width="28" height="18" rx="2" fill="' + C.card + '" stroke="#6fa3ec" stroke-width="1.4" stroke-dasharray="2 1.2"/>' +
+    [-9, -3, 3, 9].map((cx) => '<path d="M' + (cx - 2.6) + ' -4 h5.2 l-.8 5 h-3.6z" fill="#6fa3ec"/>').join('') +
+    '<text y="17" ' + lbl + '>Yard</text></g>' +
+    '<g transform="translate(' + tr.x * S + ' ' + tr.y * S + ')"><path d="M-12 -2 L0 -11 L12 -2z" fill="#8a6d3b"/><rect x="-11" y="-2" width="22" height="11" fill="#b39566"/><rect x="-4" y="2" width="8" height="7" fill="#5b4626"/>' +
+    '<text y="18" ' + lbl + '>Transfer $' + tr.fee + '</text></g>' +
+    '<g transform="translate(' + co.x * S + ' ' + co.y * S + ')"><path d="M-17 6 C-11 -9 11 -11 17 6z" fill="#8f7a52"/><path d="M-17 6 C-11 -9 0 -10 3 -9 C-4 -4 -8 2 -9 6z" fill="#a89064"/>' +
+    '<text y="15" ' + lbl + '>County $' + co.fee + '</text></g>';
+
+  for (const j of scn.jobs) {
+    h += '<g transform="translate(' + j.x * S + ' ' + j.y * S + ')">' +
+      '<path d="M-7 -4.5 H7 L5.2 4.5 H-5.2z" fill="' + C[j.type] + '" stroke="' + C.card + '" stroke-width=".8"/>' +
+      '<text y="2.1" font-size="5.6" font-weight="800" fill="#fff" text-anchor="middle">' + LETTER[j.type] + j.size + '</text></g>';
+  }
+  document.getElementById('map').innerHTML = h;
+}
+</script>
+</body>
+</html>

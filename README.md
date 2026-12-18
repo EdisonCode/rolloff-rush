@@ -28,10 +28,13 @@ Cloudflare Pages project `rolloff-rush`, connected to this repo: every push to
 `main` deploys, and every pull request gets a preview URL. The build only copies
 the game files, so the README and tests are not served:
 
-- Build command: `mkdir -p dist && cp -r index.html css js dist/`
+- Build command: `mkdir -p dist && cp -r index.html css js img dist/`
 - Output directory: `dist`
 
-Any other static host works the same way: serve `index.html`, `css/` and `js/`.
+Any other static host works the same way: serve `index.html`, `css/`, `js/` and `img/`.
+
+The link-preview image `img/og.png` is drawn by `tools/og.html` from the real
+engine. After changing the map or rules, run `npm run og` (macOS, Chrome) to redraw it.
 
 ## How it is put together
 
