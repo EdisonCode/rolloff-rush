@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roll-off Rush</title>
+<meta name="claude:search" content="Roll-off Rush is a browser game that teaches roll-off dumpster dispatching. Calls come in for deliveries, pickups and swaps; you place each one on a truck, chain dumped cans into same-size deliveries, pick the cheaper landfill and keep promised time windows. At the end of the day an optimizer plays the same board and explains in dollars where your plan won or lost, like a puzzle or Tetris-style planning game.">
+<meta name="description" content="A free game that teaches roll-off dispatching: build the board, chain the cans, beat the optimizer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="css/game.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Roll-off Rush</h1>
+    <p id="levelName">Level 1 · First shift</p>
+  </div>
+  <div class="stats">
+    <div><span>Calls</span><b id="callCount">0 of 0</b></div>
+    <div><span>Projected profit</span><b id="profit">$0</b></div>
+  </div>
+  <nav class="tools">
+    <button id="undoBtn" type="button" disabled>Undo</button>
+    <button id="levelsBtn" type="button">Levels</button>
+  </nav>
+</header>
+
+<main class="play">
+  <section class="mapwrap" aria-label="Service area map">
+    <svg id="map" viewBox="0 0 240 160" role="img" aria-label="Map of the service area with the yard, two dump sites and job sites"></svg>
+    <p id="toast" class="toast" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="side">
+    <div class="calls">
+      <h2>Incoming calls · drag one onto a truck</h2>
+      <p id="tally" class="tally"></p>
+      <div id="queue" class="queue"></div>
+    </div>
+    <div id="lanes" class="lanes"></div>
+    <div id="selBar" class="selbar" hidden></div>
+    <button id="runBtn" class="run" type="button" disabled>Calls still coming</button>
+  </section>
+</main>
+
+<div id="overlay" class="overlay" hidden>
+  <div id="panel" class="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle"></div>
+</div>
+
+<footer class="foot">
+  <p>Free and open source. The scoring is a simplified version of the dispatch math
+    <a href="https://edisoncode.com">Edison Code</a> builds for roll-off haulers.
+    No accounts, nothing collected; your best scores stay in this browser.</p>
+</footer>
+
+<script src="js/engine.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
