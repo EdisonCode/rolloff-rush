@@ -127,3 +127,39 @@ test('grade calls a board that matches the optimizer a win', () => {
   assert.equal(E.grade(5000, 5000).name, 'Beat the machine');
   assert.equal(E.grade(4000, 5000).pct, 80);
 });
+
+function overtimeTip(secondRoute) {
+  const jobs = [];
+  for (let i = 0; i < 16; i++) jobs.push({ id: 'P' + i, type: 'P', size: 30, x: 23, y: 1 + i * 0.1 });
+  const scn = board(jobs, 2);
+  const run = (from, to) => jobs.slice(from, to).map((j) => ({ jobId: j.id, dump: 'C' }));
+  const mine = E.scorePlan(scn, { routes: [run(0, 8), secondRoute ? run(8, 16) : []] });
+  const theirs = Object.assign({}, mine, { overtimeMin: 0 });
+  return E.explain(scn, mine, theirs).find((t) => t.key === 'overtime').detail;
+}
+
+test('the overtime coaching says to balance when another truck finished on time', () => {
+  assert.match(overtimeTip(false), /another had room/);
+});
+
+test('the overtime coaching does not claim spare room when every truck ran over', () => {
+  assert.doesNotMatch(overtimeTip(true), /another had room/);
+});
+
+test('alternating calls between trucks without planning does not earn a solid board', () => {
+  const scn = E.makeScenario(E.LEVELS[0]);
+  const routes = Array.from({ length: scn.trucks }, () => []);
+  scn.jobs.forEach((j, i) => routes[i % scn.trucks].push({ jobId: j.id, dump: E.nearestDump(j) }));
+  const g = E.grade(E.scorePlan(scn, { routes }).profit, E.scorePlan(scn, E.optimize(scn)).profit);
+  assert.equal(g.name, 'Learning the ropes');
+});
+
+test('a player who takes 8 seconds per call drops nothing on the numbered levels', () => {
+  for (const level of E.LEVELS) {
+    let free = 0;
+    for (const j of E.makeScenario(level).jobs) {
+      free = Math.max(free, j.arriveAt) + 8;
+      assert.ok(free <= j.arriveAt + level.hold, level.id + ': ' + j.id + ' hung up');
+    }
+  }
+});

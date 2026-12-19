@@ -41,7 +41,7 @@ engine. After changing the map or rules, run `npm run og` (macOS, Chrome) to red
 | File | What it does |
 | --- | --- |
 | `js/engine.js` | The dispatch rules: scenario generator, truck simulation, scoring, optimizer, coaching. Pure functions, no DOM. Works in the browser and in Node. |
-| `js/game.js` | Draws the map, call queue and truck lanes; turns taps into moves. |
+| `js/game.js` | Draws the map, call queue and truck lanes; turns taps and drags into moves. |
 | `css/game.css` | All styling. Light and dark themes. |
 | `test/engine.test.js` | Tests for the engine rules (`npm test`, Node 18+, no installs). |
 

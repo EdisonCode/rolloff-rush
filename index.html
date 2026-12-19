@@ -34,6 +34,7 @@
     <div><span>Projected profit</span><b id="profit">$0</b></div>
   </div>
   <nav class="tools">
+    <button id="pauseBtn" type="button" disabled>Pause</button>
     <button id="undoBtn" type="button" disabled>Undo</button>
     <button id="levelsBtn" type="button">Levels</button>
   </nav>
@@ -47,7 +48,7 @@
 
   <section class="side">
     <div class="calls">
-      <h2>Incoming calls · drag one onto a truck</h2>
+      <h2 id="callsTitle" aria-live="polite"></h2>
       <p id="tally" class="tally"></p>
       <div id="queue" class="queue"></div>
     </div>

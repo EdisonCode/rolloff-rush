@@ -59,16 +59,16 @@
     {
       id: 'level-2', number: 2, name: 'Two dumps', seed: 2202,
       lesson: 'Pick your dump. The transfer station is close but $145 a load. ' +
-        'County is $95 but out east with a 20 minute line. Tap a pickup on a truck to switch.',
+        'County is $95 but out east with a 20 minute line. Tap a pickup on a truck to change its dump.',
       trucks: 2, jobs: 12, sizes: [20, 30], mix: { D: 0.35, P: 0.45, E: 0.2 },
-      windows: 0, eastBias: 0.5, gap: 5, hold: 50,
+      windows: 0, eastBias: 0.5, gap: 6, hold: 75,
     },
     {
       id: 'level-3', number: 3, name: 'Clock is ticking', seed: 3303,
       lesson: 'Promises count. AM jobs must be reached by noon, PM jobs not before noon. ' +
         'A late arrival costs $100 and a customer.',
       trucks: 3, jobs: 16, sizes: [20, 30, 40], mix: { D: 0.4, P: 0.4, E: 0.2 },
-      windows: 0.45, eastBias: 0.25, gap: 4, hold: 35,
+      windows: 0.45, eastBias: 0.25, gap: 6, hold: 60,
     },
   ];
 
@@ -499,7 +499,9 @@
         key: 'overtime',
         dollars: otGap * rules.overtimePerMin,
         title: Math.round(otGap) + ' more overtime minutes',
-        detail: 'One truck ran long while another had room. Balance the board before 5pm.',
+        detail: mine.trucks.some((t) => t.overtimeMin === 0)
+          ? 'One truck ran long while another had room. Balance the board before 5pm.'
+          : 'Every truck ran past 5pm. More chains and shorter dump runs bring them home sooner.',
       });
     }
     const missGap = mine.missed.length - theirs.missed.length;
@@ -520,7 +522,7 @@
     const pct = Math.round((mineProfit / bestProfit) * 100);
     const name = pct >= 100 ? 'Beat the machine'
       : pct >= 95 ? 'Senior dispatcher'
-      : pct >= 85 ? 'Solid board'
+      : pct >= 90 ? 'Solid board'
       : pct >= 70 ? 'Learning the ropes'
       : 'Rough day';
     return { pct, name };

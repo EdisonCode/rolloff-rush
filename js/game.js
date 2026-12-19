@@ -20,6 +20,9 @@
   let toastTimer = null;
   let drag = null; // pointer drag in progress
   let suppressClickUntil = 0;
+  const EDGE = 64; // px from the screen edge where a drag starts scrolling
+  const EDGE_DWELL = 200; // ms a drag must stay there first
+  const SCROLL_SPEED = 500; // px per second
 
   // ---------- state ----------
 
@@ -37,6 +40,7 @@
       phase: 'intro', elapsed: 0, arrived: 0,
       routes: Array.from({ length: scn.trucks }, () => []),
       queue: [], missed: [], holdUntil: {},
+      coach: level.id === 'level-1' && loadBest('level-1') == null, // walk a new player through one call
       sel: null, history: [], result: null, view: 'mine', runClock: null,
     };
     drawScenery();
@@ -86,7 +90,8 @@
   }
 
   function tick() {
-    if (!st || st.phase !== 'plan' || document.hidden) return;
+    if (!st || st.phase !== 'plan' || document.hidden || !$('overlay').hidden) return;
+    if (st.coach && st.queue.length) return; // the clock waits for a new player's first move
     st.elapsed += 0.25;
     let changed = false;
     while (!allIn() && st.scn.jobs[st.arrived].arriveAt <= st.elapsed) arrive();
@@ -123,6 +128,15 @@
     if (st.phase !== 'plan' || st.view !== 'mine') return;
     st.sel = st.sel && st.sel.jobId === id ? null : { jobId: id, from };
     render();
+    if (st.sel && from !== 'lane') showLanes();
+  }
+
+  // Scroll just far enough to see the trucks above the selection bar.
+  function showLanes() {
+    const lanes = $('lanes').getBoundingClientRect();
+    const hidden = lanes.bottom + $('selBar').offsetHeight + 16 - innerHeight;
+    const by = Math.min(hidden, lanes.top - 8);
+    if (by > 0) scrollBy({ top: by, behavior: reduced ? 'auto' : 'smooth' });
   }
 
   function place(ti, pos) {
@@ -140,35 +154,28 @@
     st.queue = st.queue.filter((x) => x !== id);
     st.routes[ti].splice(pos, 0, item);
     st.sel = null;
+    const firstEver = st.coach;
+    st.coach = false;
     const sim = E.simulateTruck(st.scn, st.routes[ti]);
     const stop = sim.stops.find((s) => s.kind === 'job' && s.jobId === id);
     const after = st.routes[ti][pos + 1] && sim.stops.find((s) => s.kind === 'job' && s.jobId === st.routes[ti][pos + 1].jobId);
     if ((stop && stop.chained) || (after && after.chained)) toast('Chain! The dumped can goes straight to the next job', 'good');
     else if (stop && stop.late) toast('That arrival is late for its window', 'bad');
+    else if (firstEver) toast('That’s it. More calls are on the way', 'good');
     render();
   }
 
+  // Changes where a pickup or swap dumps, and says what that did to the day.
   function setDump(dumpId) {
     const at = st.sel && findOnBoard(st.sel.jobId);
     if (!at) return;
-    pushHistory();
-    st.routes[at.ti][at.pos].dump = dumpId;
-    render();
-  }
-
-  // One tap on a pickup or swap flips its dump, and says what that did to the day.
-  function toggleDump(id) {
-    const at = findOnBoard(id);
-    if (!at) return;
     const route = st.routes[at.ti];
+    if (route[at.pos].dump === dumpId) return;
     const before = E.simulateTruck(st.scn, route).profit;
-    const ids = st.scn.dumps.map((d) => d.id);
-    const cur = route[at.pos].dump || ids[0];
     pushHistory();
-    route[at.pos].dump = ids[(ids.indexOf(cur) + 1) % ids.length];
-    const d = E.dumpById(route[at.pos].dump);
+    route[at.pos].dump = dumpId;
+    const d = E.dumpById(dumpId);
     const delta = E.simulateTruck(st.scn, route).profit - before;
-    st.sel = null;
     render();
     toast('Now dumping at ' + d.short + ' $' + d.fee + ' · day ' + (delta >= 0 ? '+' : '') + E.money(delta), delta >= 0 ? 'good' : 'bad');
   }
@@ -210,6 +217,7 @@
       else finishRun();
     };
     anim = requestAnimationFrame(frame);
+    if ($('map').getBoundingClientRect().top < 0) scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
   }
 
   function finishRun() {
@@ -360,6 +368,7 @@
 
   function renderLanes(routes, sims, readOnly) {
     const selId = st.sel && st.sel.jobId;
+    const selAt = selId && findOnBoard(selId);
     const lanes = routes.map((r, ti) => {
       const sim = sims[ti];
       const stops = {};
@@ -376,16 +385,19 @@
         const sub = j.type === 'D' ? (j.win ? j.win.label : 'deliver') : 'to ' + E.dumpById(it.dump || sim.stops.find((x) => x.kind === 'dump' && x.jobId === j.id).dump).short;
         chips += '<button class="chip' + (s.late ? ' late' : '') + (selId === j.id ? ' sel' : '') + '" type="button" style="--c:var(--' + j.type + ')" data-chip="' + j.id + '"' +
           ' aria-label="' + esc(E.TYPE_NAMES[j.type] + ' ' + j.size + ' yard, ' + j.label + (s.late ? ', late' : '')) + '">' +
-          '<b>' + LETTER[j.type] + j.size + '</b><small>' + sub + (j.type !== 'D' && !readOnly ? ' ⇄' : '') + (j.win && j.type !== 'D' ? ' · ' + j.win.label : '') + '</small></button>';
+          '<b>' + LETTER[j.type] + j.size + '</b><small>' + sub + (j.type !== 'D' && !readOnly ? ' ▾' : '') + (j.win && j.type !== 'D' ? ' · ' + j.win.label : '') + '</small></button>';
       });
       chips += slot(r.length);
-      if (!r.length && !st.sel) chips = '<span class="hint">Drag a call here</span>';
+      if (!r.length && !st.sel) chips = '<span class="hint">No jobs yet</span>';
+      const add = !readOnly && st.sel && !(selAt && selAt.ti === ti)
+        ? '<button class="lane-add" type="button" data-t="' + ti + '" data-p="' + r.length + '" aria-label="Put it at the end of truck ' + (ti + 1) + '"></button>'
+        : '';
       const back = r.length ? 'back ' + E.clock(sim.end) : 'parked';
       const ot = sim.overtimeMin > 0 ? '<span class="ot">' + Math.round(sim.overtimeMin) + ' min overtime</span>' : '';
       const late = sim.late.length ? '<span class="ot">' + sim.late.length + ' late</span>' : '';
       return '<div class="lane' + (st.sel && !readOnly ? ' target' : '') + '" data-ti="' + ti + '" style="--c:var(' + TRUCK[ti] + ')">' +
         '<div class="lane-head"><b>Truck ' + (ti + 1) + '</b><span>' + r.length + (r.length === 1 ? ' job · ' : ' jobs · ') + back + ' · ' + Math.round(sim.miles) + ' mi</span>' + ot + late + '</div>' +
-        '<div class="chips">' + chips + '</div>' + laneBar(sim) + '</div>';
+        '<div class="chips">' + chips + '</div>' + laneBar(sim) + add + '</div>';
     });
     $('lanes').innerHTML = lanes.join('') +
       '<div class="barscale" aria-hidden="true"><span style="left:0">7am</span><span style="left:' + pct(720) + '%">noon</span><span style="left:' + pct(1020) + '%">5pm</span></div>';
@@ -399,8 +411,19 @@
       (coming ? ' · ' + coming + ' still to call' : '');
   }
 
+  function renderCallsTitle() {
+    const coaching = st.coach && st.phase === 'plan' && st.queue.length > 0;
+    const text = !coaching ? 'Tap a call, then a truck. Or drag it.'
+      : st.sel ? 'Now tap a truck' : 'Your first call! Tap it, or drag it to a truck';
+    const el = $('callsTitle');
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.toggle('coach', coaching);
+    $('queue').classList.toggle('coaching', coaching && !st.sel);
+  }
+
   function renderQueue() {
     renderTally();
+    renderCallsTitle();
     if (st.view !== 'mine' || st.phase !== 'plan') {
       $('queue').innerHTML = '<span class="empty">' + (st.view === 'opt' ? 'Showing the optimizer’s board.' : 'Day is running.') + '</span>';
       return;
@@ -440,10 +463,15 @@
     const j = job(st.sel.jobId);
     const at = findOnBoard(j.id);
     let h = '<p><b>' + E.TYPE_NAMES[j.type] + ' ' + j.size + 'yd</b> · ' + esc(j.label) + (j.win ? ' · ' + j.win.label + ' only' : '') +
-      '. ' + (at ? 'Tap a + to move it.' : 'Tap a + on a truck to place it.') + '</p>';
+      '. ' + (at ? 'Tap a + to move it.' : 'Tap a truck, or a + to pick its spot.') + '</p>';
     if (at && j.type !== 'D') {
       const cur = st.routes[at.ti][at.pos].dump;
       h += st.scn.dumps.map((d) => '<button type="button" data-act="dump" data-dump="' + d.id + '" aria-pressed="' + (cur === d.id) + '">Dump at ' + d.short + ' $' + d.fee + '</button>').join('');
+    }
+    if (at) {
+      st.routes.forEach((r, ti) => {
+        if (ti !== at.ti) h += '<button type="button" data-act="move" data-t="' + ti + '">To truck ' + (ti + 1) + '</button>';
+      });
     }
     if (at) h += '<button type="button" data-act="unassign">Back to calls</button>';
     h += '<button type="button" data-act="cancel">Cancel</button>';
@@ -461,6 +489,7 @@
       $('callCount').textContent = st.arrived + ' of ' + st.scn.jobs.length;
     }
     $('profit').textContent = E.money(score.profit);
+    $('pauseBtn').disabled = st.phase !== 'plan';
     $('undoBtn').disabled = st.phase !== 'plan' || !st.history.length;
     const run = $('runBtn');
     run.classList.remove('ready');
@@ -502,7 +531,8 @@
     $('panel').innerHTML = html;
     $('overlay').hidden = false;
     const first = $('panel').querySelector('.primary, button');
-    if (first) first.focus();
+    if (first) first.focus({ preventScroll: true });
+    $('panel').scrollTop = 0;
   }
 
   function closePanel() { $('overlay').hidden = true; }
@@ -512,12 +542,20 @@
       '<header><p>' + (st.level.number ? 'Level ' + st.level.number : 'Today’s board') + '</p><h2 id="panelTitle">' + esc(st.level.name) + '</h2></header>' +
       '<div class="body"><p><b>' + esc(st.level.lesson) + '</b></p>' +
       '<ol class="steps">' +
-      '<li>Calls drop in at the top. Drag each one onto a truck. Each truck runs its jobs left to right; drag a job along the row to reorder it, or back up to the calls to take it off.</li>' +
-      '<li>Pickups and swaps haul a full can to a dump. Tap one on a truck to switch between Transfer and County; the message tells you what it did to the day.</li>' +
-      '<li>Callers only wait so long. Once every call is placed, run the day and see how the optimizer would have built the same board.</li>' +
+      '<li>Tap a call, then tap a truck. Or drag it there.</li>' +
+      '<li>Trucks run left to right. Tap a job on a truck to move it, change its dump or take it off.</li>' +
+      '<li>Callers hang up if they wait too long. Place them all, run the day, and see if you beat the optimizer.</li>' +
       '</ol>' +
-      '<p>You have ' + st.scn.trucks + ' trucks and ' + st.scn.jobs.length + ' calls coming. Drivers are paid 7am to 5pm either way; miles cost $' + E.RULES.costPerMile.toFixed(2) + ' each.</p>' +
+      '<p>' + st.scn.trucks + ' trucks, ' + st.scn.jobs.length + ' calls. Each mile costs $' + E.RULES.costPerMile.toFixed(2) + ', and overtime starts at 5pm.</p>' +
       '<div class="btns"><button class="primary" type="button" data-act="start">Start the shift</button><button type="button" data-act="levels">All levels</button></div></div>'
+    );
+  }
+
+  function showPause() {
+    openPanel(
+      '<header><p>' + esc(levelTitle()) + '</p><h2 id="panelTitle">Paused</h2></header>' +
+      '<div class="body"><p>The clock is stopped. Nobody hangs up while you’re away.</p>' +
+      '<div class="btns"><button class="primary" type="button" data-act="close">Resume</button><button type="button" data-act="levels">All levels</button></div></div>'
     );
   }
 
@@ -627,9 +665,40 @@
     drag.el.classList.add('drag-src');
     document.body.classList.add('dragging');
     renderSelBar();
+    requestAnimationFrame(autoScroll);
+  }
+
+  // Which way a held drag should scroll the page: 1 down, -1 up, 0 not at all.
+  function scrollDirection() {
+    const lanes = [...document.querySelectorAll('.lane')].map((l) => l.getBoundingClientRect());
+    // Over a truck that is fully on screen, only the very edge scrolls, so it stays put for the drop.
+    const overWholeLane = lanes.some((r) => r.top >= 0 && r.bottom <= innerHeight && drag.py >= r.top && drag.py <= r.bottom);
+    const edge = overWholeLane ? 12 : EDGE;
+    if (drag.py > innerHeight - edge) return lanes[lanes.length - 1].bottom > innerHeight - 8 ? 1 : 0;
+    if (drag.py < edge) {
+      const calls = document.querySelector('.calls').getBoundingClientRect();
+      return lanes[0].top < 0 || (findOnBoard(drag.id) && calls.top < 0) ? -1 : 0;
+    }
+    return 0;
+  }
+
+  // Holding a drag near the top or bottom of the screen scrolls the page.
+  function autoScroll(now) {
+    if (!drag || !drag.active) return;
+    const dir = scrollDirection();
+    if (!dir) drag.edgeSince = null;
+    else if (drag.edgeSince == null) drag.edgeSince = now;
+    else if (now - drag.edgeSince > EDGE_DWELL) {
+      scrollBy(0, dir * SCROLL_SPEED * Math.min(50, now - drag.lastFrame) / 1000);
+      moveDrag(drag.px, drag.py);
+    }
+    drag.lastFrame = now;
+    requestAnimationFrame(autoScroll);
   }
 
   function moveDrag(x, y) {
+    drag.px = x;
+    drag.py = y;
     drag.ghost.style.left = x + 'px';
     drag.ghost.style.top = y + 'px';
     clearMarks();
@@ -677,13 +746,21 @@
     if (!el) return;
     const id = el.dataset.call || el.dataset.chip || el.dataset.job;
     if (!st.queue.includes(id) && !findOnBoard(id)) return;
-    drag = { id, el, x: e.clientX, y: e.clientY, active: false };
+    // a finger wobbles more than a mouse, so a tap gets more slack before it becomes a drag
+    const touch = e.pointerType !== 'mouse';
+    drag = {
+      id, el, x: e.clientX, y: e.clientY, active: false,
+      slack: touch ? 10 : 6,
+      swipes: touch && getComputedStyle(el).touchAction === 'pan-x', // in the phone's sideways call row
+    };
   });
 
   document.addEventListener('pointermove', (e) => {
     if (!drag) return;
     if (!drag.active) {
-      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.hypot(dx, dy) < drag.slack) return;
+      if (drag.swipes && Math.abs(dx) > Math.abs(dy)) { drag = null; return; } // browsing the row, not dragging
       beginDrag();
     }
     e.preventDefault();
@@ -714,15 +791,11 @@
 
   document.addEventListener('click', (e) => {
     if (performance.now() < suppressClickUntil) return;
-    const t = e.target.closest('[data-act],[data-call],[data-chip],.slot,.pin');
+    const t = e.target.closest('[data-act],[data-call],[data-chip],.slot,.lane-add,.pin');
     if (!t || !st) return;
     if (t.dataset.call) return select(t.dataset.call, 'queue');
-    if (t.dataset.chip) {
-      const j = job(t.dataset.chip);
-      if (j.type !== 'D' && st.phase === 'plan' && st.view === 'mine') return toggleDump(j.id);
-      return select(t.dataset.chip, 'lane');
-    }
-    if (t.classList.contains('slot')) return place(Number(t.dataset.t), Number(t.dataset.p));
+    if (t.dataset.chip) return select(t.dataset.chip, 'lane');
+    if (t.classList.contains('slot') || t.classList.contains('lane-add')) return place(Number(t.dataset.t), Number(t.dataset.p));
     if (t.classList.contains('pin')) {
       const id = t.dataset.job;
       if (id && st.queue.includes(id)) select(id, 'map');
@@ -738,6 +811,7 @@
       else location.hash = id;
     }
     else if (act === 'dump') setDump(t.dataset.dump);
+    else if (act === 'move') place(Number(t.dataset.t), st.routes[t.dataset.t].length);
     else if (act === 'unassign') unassign();
     else if (act === 'cancel') { st.sel = null; render(); }
     else if (act === 'opt') { closePanel(); st.view = 'opt'; render(); }
@@ -752,6 +826,7 @@
     else if (st.phase === 'plan' && !allIn() && !st.queue.length) nextCallNow();
     else if (st.phase === 'plan') startRun();
   });
+  $('pauseBtn').addEventListener('click', showPause);
   $('undoBtn').addEventListener('click', undo);
   $('levelsBtn').addEventListener('click', showLevels);
   document.addEventListener('keydown', (e) => {
@@ -774,7 +849,7 @@
     if (data && data.levelId && (!id || id === data.levelId)) {
       newGame(data.levelId);
       Object.assign(st, {
-        phase: 'plan', elapsed: data.elapsed, arrived: data.arrived, routes: data.routes,
+        phase: 'plan', coach: false, elapsed: data.elapsed, arrived: data.arrived, routes: data.routes,
         queue: data.queue, missed: data.missed, holdUntil: data.holdUntil,
       });
       render();
