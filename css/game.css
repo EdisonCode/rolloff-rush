@@ -105,6 +105,8 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: var(--soft); }
 .tally { margin: -2px 0 8px; font-size: 14px; color: var(--soft); }
 .tally b { color: var(--ink); }
 .calls { border-radius: 12px; }
+#callsTitle.coach { color: var(--alert); font-size: 18px; }
+.coaching .call { animation: pulse 1.4s ease-in-out infinite; }
 .calls.over { outline: 3px dashed var(--alert); outline-offset: 4px; }
 .queue { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; min-height: 92px; }
 .queue .empty { color: var(--soft); font-size: 14px; align-self: center; }
@@ -129,7 +131,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: var(--soft); }
 
 /* ---------- truck lanes ---------- */
 .lanes { display: flex; flex-direction: column; gap: 10px; }
-.lane { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; }
+.lane { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; }
 .lane.target { border-color: var(--c); box-shadow: 0 0 0 2px var(--c) inset; }
 .lane-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .lane-head b { color: var(--c); font-size: 16px; }
@@ -154,6 +156,9 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: var(--soft); }
   font-size: 20px; font-weight: 800; line-height: 1;
 }
 .slot:hover, .slot:focus-visible { border-color: var(--alert); color: var(--alert); }
+/* With a call picked up, the whole truck is one button; only the + slots sit above it. */
+.lane-add { position: absolute; inset: 0; z-index: 1; border: 0; border-radius: 12px; background: transparent; }
+.lane .slot { position: relative; z-index: 2; }
 .lane .hint { font-size: 14px; color: var(--soft); }
 
 .bar { position: relative; height: 14px; background: var(--bg); border-radius: 4px; overflow: hidden; }
@@ -170,6 +175,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: var(--soft); }
 .barscale span:first-child { transform: none; }
 
 .selbar {
+  position: sticky; bottom: 8px; z-index: 5;
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   background: var(--card); border: 2px solid var(--alert); border-radius: 12px; padding: 10px 12px;
 }
@@ -250,7 +256,8 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: var(--soft); }
 
 /* ---------- drag and drop ---------- */
 .call, .chip, #map .pin.waiting { touch-action: none; cursor: grab; }
-body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
+.call, .chip { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+body.dragging, body.dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
 body.dragging .lane { border-style: dashed; }
 .lane.over { box-shadow: 0 0 0 3px var(--c) inset; }
 .drag-src { opacity: .3; }
@@ -261,6 +268,43 @@ body.dragging .lane { border-style: dashed; }
   background: var(--c); color: #fff; font-weight: 800; white-space: nowrap;
   padding: 8px 12px; border-radius: 8px;
   box-shadow: 0 12px 28px rgb(0 0 0 / .35);
+}
+
+/* ---------- keep the trucks on screen ---------- */
+@media (max-width: 860px) {
+  .top { gap: 4px 16px; padding-block: 8px; }
+  .brand { flex: 1; }
+  .brand h1 { font-size: 20px; white-space: nowrap; }
+  .tools { gap: 6px; }
+  .tools button { padding: 0 9px; font-size: 14px; }
+  .stats { order: 1; flex: 1 1 100%; justify-content: space-between; }
+  .stats div { display: flex; align-items: baseline; gap: 8px; }
+  .stats b { font-size: 18px; }
+  .play { gap: 10px; padding-block: 10px; }
+  #map { max-height: 26vh; }
+  .side { gap: 10px; }
+  /* one row of calls: swipe sideways to browse, pull down to drag */
+  .queue { display: flex; overflow-x: auto; padding: 4px; margin: -4px; }
+  .call { flex: 0 0 148px; touch-action: pan-x; }
+  .lanes { gap: 8px; }
+  .lane { padding: 6px 10px 8px; }
+  .chips { margin: 4px 0; }
+  .selbar { padding: 8px 10px; gap: 6px; }
+  .selbar p { font-size: 14px; }
+  .selbar button { flex: 1 1 auto; padding: 0 8px; font-size: 14px; }
+  /* the map scrolls away on a phone, so messages are pinned to the screen */
+  .toast { position: fixed; z-index: 30; left: 12px; right: 12px; top: 12px; bottom: auto; }
+}
+@media (min-width: 861px) and (pointer: fine) {
+  .queue { max-height: 200px; overflow-y: auto; padding: 4px; margin: -4px; }
+}
+/* a finger cannot scroll that box, because touching a card drags it */
+@media (min-width: 861px) and (any-pointer: coarse) {
+  .queue { max-height: none; overflow: visible; }
+}
+/* a fingertip hides more than a mouse pointer does */
+@media (pointer: coarse) {
+  .ghost { transform: translate(-50%, -150%) rotate(-3deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
