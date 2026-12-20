@@ -2,7 +2,8 @@
 
 A free browser game that teaches roll-off dispatching.
 
-Calls come in for deliveries, pickups and swaps. You put each one on a truck,
+Jobs come in for deliveries, removals (finals), swaps and dump & returns. You
+put each one on a truck,
 chain dumped cans straight into same-size deliveries, pick the cheaper dump and
 keep promised time windows. At the end of the day an optimizer plays the same
 board and tells you, in dollars, where your plan won or lost.
@@ -49,12 +50,22 @@ engine. After changing the map or rules, run `npm run og` (macOS, Chrome) to red
 
 - Map distance is straight-line miles × a 1.3 road factor at 25 mph.
 - A truck carries one can. The engine adds yard and dump trips as needed.
+- A **removal** (final) hauls the can to a dump for good. A **swap** brings an
+  empty and hauls the full one. A **dump & return** hauls the full can to a
+  dump and sets the same can back down, so the truck leaves empty-handed.
+  Any swap can be run as a dump & return: the dispatcher's call. A **long swap**
+  (the empty must sit where the full one was) takes 15 more minutes on site,
+  which is why a dump & return often wins close to a dump.
+- Two paces: **work orders** puts the whole day up front with no clock;
+  **live calls** rings them in, and a caller left waiting hangs up.
 - A **chain** is a dump run that goes straight to a delivery or swap of the
   same size, with no trip back to the yard.
-- Drivers are paid 7am–5pm either way; miles cost $2.75; overtime $60/hr;
+- A truck costs $90 an hour (driver, truck, insurance) for every minute it is
+  out; miles cost $2.75; overtime adds $60/hr;
   a late arrival on an AM/PM job costs $100; a dropped call loses its revenue.
 - The optimizer is cheapest insertion from several random starts, then
-  remove-and-reinsert local search with dump-site flips. Boards of 10–20 jobs
+  remove-and-reinsert local search with dump-site and swap / dump-&-return
+  flips. Boards of 10–20 jobs
   solve in well under a second in the browser.
 
 Every number lives in `RULES`, `FACILITIES` and `LEVELS` at the top of

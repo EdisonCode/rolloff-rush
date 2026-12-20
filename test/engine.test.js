@@ -85,10 +85,15 @@ test('with no dump chosen, a pickup beside the county landfill goes to the count
   assert.equal(r.stops.find((s) => s.kind === 'dump').dump, 'C');
 });
 
-test('drivers are paid for the shift even when their truck stays parked', () => {
-  const scn = board([], 1);
-  const r = E.simulateTruck(scn, []);
-  assert.equal(r.profit, -((E.RULES.shiftEnd - E.RULES.shiftStart) / 60) * E.RULES.driverPerHour);
+test('a parked truck costs nothing', () => {
+  const r = E.simulateTruck(board([], 1), []);
+  assert.equal(r.profit, 0);
+});
+
+test('every minute a truck is out costs truck time', () => {
+  const scn = board([{ id: 'D', type: 'D', size: 20, x: yard.x + 2, y: yard.y }]);
+  const r = E.simulateTruck(scn, [{ jobId: 'D', dump: null }]);
+  assert.equal(r.truckCost, (r.workMin / 60) * E.RULES.truckPerHour + r.miles * E.RULES.costPerMile);
 });
 
 test('the same level always deals the same board', () => {
@@ -151,7 +156,7 @@ test('alternating calls between trucks without planning does not earn a solid bo
   const routes = Array.from({ length: scn.trucks }, () => []);
   scn.jobs.forEach((j, i) => routes[i % scn.trucks].push({ jobId: j.id, dump: E.nearestDump(j) }));
   const g = E.grade(E.scorePlan(scn, { routes }).profit, E.scorePlan(scn, E.optimize(scn)).profit);
-  assert.equal(g.name, 'Learning the ropes');
+  assert.ok(g.pct < 90, 'round-robin graded ' + g.pct + '% (' + g.name + ')');
 });
 
 test('a player who takes 8 seconds per call drops nothing on the numbered levels', () => {
@@ -162,4 +167,119 @@ test('a player who takes 8 seconds per call drops nothing on the numbered levels
       assert.ok(free <= j.arriveAt + level.hold, level.id + ': ' + j.id + ' hung up');
     }
   }
+});
+
+test('a dump and return hauls the full can to the dump and brings the empty back to the same site', () => {
+  const scn = board([{ id: 'R', type: 'R', size: 30, x: yard.x + 3, y: yard.y + 1 }]);
+  const r = E.simulateTruck(scn, [{ jobId: 'R', dump: 'T' }]);
+  const kinds = r.stops.map((s) => s.kind);
+  assert.deepEqual(kinds, ['job', 'dump', 'return', 'home']);
+  const back = r.stops.find((s) => s.kind === 'return');
+  assert.deepEqual([back.x, back.y], [yard.x + 3, yard.y + 1]);
+  assert.equal(r.fees, E.dumpById('T').fee);
+  assert.equal(r.yardTrips, 0);
+});
+
+test('a dump and return leaves the truck empty-handed, so the next delivery loads at the yard', () => {
+  const scn = board([
+    { id: 'R', type: 'R', size: 30, x: yard.x + 3, y: yard.y },
+    { id: 'D', type: 'D', size: 30, x: yard.x + 4, y: yard.y + 2 },
+  ]);
+  const r = E.simulateTruck(scn, [{ jobId: 'R', dump: 'T' }, { jobId: 'D', dump: null }]);
+  assert.equal(r.chains, 0);
+  assert.equal(r.yardTrips, 1);
+});
+
+test('a truck carrying an empty can drops it at the yard before a dump and return', () => {
+  const scn = board([
+    { id: 'P', type: 'P', size: 30, x: yard.x + 3, y: yard.y },
+    { id: 'R', type: 'R', size: 30, x: yard.x + 4, y: yard.y + 2 },
+  ]);
+  const r = E.simulateTruck(scn, [{ jobId: 'P', dump: 'T' }, { jobId: 'R', dump: 'T' }]);
+  assert.equal(r.yardTrips, 1);
+});
+
+test('with no dump chosen, a dump and return beside the county landfill goes to the county', () => {
+  const c = E.dumpById('C');
+  const scn = board([{ id: 'R', type: 'R', size: 30, x: c.x - 1, y: c.y }]);
+  const r = E.simulateTruck(scn, [{ jobId: 'R', dump: null }]);
+  assert.equal(r.stops.find((s) => s.kind === 'dump').dump, 'C');
+});
+
+test('a job names the part of town it is in', () => {
+  assert.equal(E.areaName({ x: 2, y: 2 }), 'Northwest');
+  assert.equal(E.areaName({ x: 12, y: 8 }), 'Central');
+  assert.equal(E.areaName({ x: 22, y: 8 }), 'East side');
+  assert.equal(E.areaName({ x: 12, y: 15 }), 'South side');
+});
+
+test('every job type has a plain-words description', () => {
+  for (const type of Object.keys(E.TYPE_NAMES)) assert.ok(E.TYPE_HELP[type], type);
+});
+
+test('setting the can back down on a dump and return takes 5 minutes', () => {
+  const scn = board([{ id: 'R', type: 'R', size: 30, x: yard.x + 3, y: yard.y + 1 }]);
+  const back = E.simulateTruck(scn, [{ jobId: 'R', dump: 'T' }]).stops.find((s) => s.kind === 'return');
+  assert.equal(back.t1 - back.t0, 5);
+});
+
+test('a long swap takes 15 minutes more on site than a standard swap', () => {
+  const at = { x: yard.x + 3, y: yard.y + 1 };
+  const site = (long) => {
+    const scn = board([Object.assign({ id: 'E', type: 'E', size: 30, long }, at)]);
+    const s = E.simulateTruck(scn, [{ jobId: 'E', dump: 'T' }]).stops.find((x) => x.kind === 'job');
+    return s.t1 - s.t0;
+  };
+  assert.equal(site(true) - site(false), 15);
+});
+
+test('a swap run as a dump and return needs no empty from the yard and still pays as a swap', () => {
+  const scn = board([{ id: 'E', type: 'E', size: 30, x: yard.x + 3, y: yard.y + 1 }]);
+  const r = E.simulateTruck(scn, [{ jobId: 'E', dump: 'T', dr: true }]);
+  assert.equal(r.yardTrips, 0);
+  assert.ok(r.stops.some((s) => s.kind === 'return'));
+  assert.equal(r.revenue, E.RULES.revenue.E);
+});
+
+test('only a swap can be run as a dump and return', () => {
+  const scn = board([{ id: 'D', type: 'D', size: 30, x: yard.x + 3, y: yard.y }]);
+  assert.throws(() => E.simulateTruck(scn, [{ jobId: 'D', dump: null, dr: true }]), /only a swap/);
+});
+
+test('mid-route with no can on the truck, a swap beside the dump pays more as a dump and return', () => {
+  const t = E.dumpById('T');
+  const scn = board([
+    { id: 'D', type: 'D', size: 20, x: t.x + 3, y: t.y - 1.5 },
+    { id: 'E', type: 'E', size: 30, long: true, x: t.x + 1, y: t.y + 1 },
+  ]);
+  const swap = E.simulateTruck(scn, [{ jobId: 'D', dump: null }, { jobId: 'E', dump: 'T' }]).profit;
+  const dr = E.simulateTruck(scn, [{ jobId: 'D', dump: null }, { jobId: 'E', dump: 'T', dr: true }]).profit;
+  assert.ok(dr > swap, 'dump and return ' + dr + ' vs swap ' + swap);
+});
+
+test('a swap that can take a chained empty pays more as a swap', () => {
+  const t = E.dumpById('T');
+  const scn = board([
+    { id: 'P', type: 'P', size: 30, x: t.x - 1, y: t.y + 1 },
+    { id: 'E', type: 'E', size: 30, x: 20, y: 14 },
+  ]);
+  const swap = E.simulateTruck(scn, [{ jobId: 'P', dump: 'T' }, { jobId: 'E', dump: 'C' }]).profit;
+  const dr = E.simulateTruck(scn, [{ jobId: 'P', dump: 'T' }, { jobId: 'E', dump: 'C', dr: true }]).profit;
+  assert.ok(swap > dr, 'swap ' + swap + ' vs dump and return ' + dr);
+});
+
+test('on the close-to-the-dump level the optimizer runs some swaps as dump and returns', () => {
+  const level = E.LEVELS.find((l) => l.id === 'level-4');
+  const scn = E.makeScenario(level);
+  assert.ok(scn.jobs.some((j) => j.long), 'the level deals long swaps');
+  const opt = E.optimize(scn);
+  assert.ok(opt.routes.flat().some((it) => it.dr), 'optimizer used a dump and return');
+});
+
+test('the coaching prices the swaps the player should have run as dump and returns', () => {
+  const scn = E.makeScenario(E.LEVELS.find((l) => l.id === 'level-4'));
+  const opt = E.optimize(scn);
+  const allSwaps = { routes: opt.routes.map((r) => r.map((it) => ({ jobId: it.jobId, dump: it.dump }))) };
+  const tip = E.explain(scn, E.scorePlan(scn, allSwaps), E.scorePlan(scn, opt)).find((t) => t.key === 'dr');
+  assert.ok(tip && tip.dollars > 0);
 });
