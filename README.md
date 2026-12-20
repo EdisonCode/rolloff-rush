@@ -37,6 +37,9 @@ Any other static host works the same way: serve `index.html`, `css/`, `js/` and 
 The link-preview image `img/og.png` is drawn by `tools/og.html` from the real
 engine. After changing the map or rules, run `npm run og` (macOS, Chrome) to redraw it.
 
+`img/routes.svg` is the optimizer's Level 1 day as a looping map animation (plain
+SVG, plays inside an `<img>`), for articles and posts. Redraw it with `npm run routes`.
+
 ## How it is put together
 
 | File | What it does |
