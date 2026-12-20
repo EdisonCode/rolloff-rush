@@ -53,8 +53,8 @@
   const E = window.DispatchEngine;
   const S = 10;
   const C = { land: '#1a2636', block: '#22324a', water: '#24496e', road: '#33435c', ink: '#eef1f5', card: '#172234',
-    D: '#2f6fd6', P: '#e07b24', E: '#148f84', alert: '#e8452c', trucks: ['#6fa3ec', '#f06c9b'] };
-  const LETTER = { D: 'D', P: 'P', E: 'S' };
+    D: '#2f6fd6', P: '#e07b24', E: '#148f84', R: '#7b4fc9', alert: '#e8452c', trucks: ['#6fa3ec', '#f06c9b'] };
+  const LETTER = { D: 'D', P: 'F', E: 'S', R: 'DR' };
   const scn = E.makeScenario(E.LEVELS[0]);
   const plan = E.optimize(scn);
   const sims = plan.routes.map((r) => E.simulateTruck(scn, r));

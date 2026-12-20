@@ -9,8 +9,12 @@
   const T0 = E.RULES.shiftStart;
   const SPAN = 11 * 60; // lanes show 7am to 6pm
   const TRUCK = ['--t0', '--t1', '--t2'];
-  const LETTER = { D: 'D', P: 'P', E: 'S' };
+  const LETTER = { D: 'D', P: 'F', E: 'S', R: 'DR' };
   const $ = (id) => document.getElementById(id);
+  // a long swap is a swap with a can shuffle on site; it gets its own name and letters
+  const letterOf = (j) => (j.long ? 'LS' : LETTER[j.type]);
+  const nameOf = (j) => (j.long ? 'Long swap' : E.TYPE_NAMES[j.type]);
+  const helpOf = (j) => (j.long ? E.LONG_SWAP_HELP : E.TYPE_HELP[j.type]);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -31,12 +35,21 @@
     return E.LEVELS.find((l) => l.id === id) || E.LEVELS[0];
   }
 
+  // 'live': calls ring in and hang up if they wait. 'orders': the whole day's work orders up front, no clock.
+  function loadPace() {
+    try { return localStorage.getItem('rolloff-rush:pace') === 'orders' ? 'orders' : 'live'; } catch (e) { return 'live'; }
+  }
+
+  function savePace(pace) {
+    try { localStorage.setItem('rolloff-rush:pace', pace); } catch (e) { /* private mode: the choice lasts this visit */ }
+  }
+
   function newGame(levelId) {
     const level = levelFor(levelId);
     const scn = E.makeScenario(level);
     stopTimers();
     st = {
-      levelId: level.id, level, scn,
+      levelId: level.id, level, scn, pace: loadPace(),
       phase: 'intro', elapsed: 0, arrived: 0,
       routes: Array.from({ length: scn.trucks }, () => []),
       queue: [], missed: [], holdUntil: {},
@@ -90,7 +103,7 @@
   }
 
   function tick() {
-    if (!st || st.phase !== 'plan' || document.hidden || !$('overlay').hidden) return;
+    if (!st || st.phase !== 'plan' || st.pace === 'orders' || document.hidden || !$('overlay').hidden) return;
     if (st.coach && st.queue.length) return; // the clock waits for a new player's first move
     st.elapsed += 0.25;
     let changed = false;
@@ -128,7 +141,7 @@
     if (st.phase !== 'plan' || st.view !== 'mine') return;
     st.sel = st.sel && st.sel.jobId === id ? null : { jobId: id, from };
     render();
-    if (st.sel && from !== 'lane') showLanes();
+    if (st.sel) showLanes();
   }
 
   // Scroll just far enough to see the trucks above the selection bar.
@@ -178,6 +191,20 @@
     const delta = E.simulateTruck(st.scn, route).profit - before;
     render();
     toast('Now dumping at ' + d.short + ' $' + d.fee + ' · day ' + (delta >= 0 ? '+' : '') + E.money(delta), delta >= 0 ? 'good' : 'bad');
+  }
+
+  // Runs a swap as a swap or as a dump and return: the dispatcher's call, priced for the day.
+  function setRun(dr) {
+    const at = st.sel && findOnBoard(st.sel.jobId);
+    if (!at || job(st.sel.jobId).type !== 'E') return;
+    const route = st.routes[at.ti];
+    if (!!route[at.pos].dr === dr) return;
+    const before = E.simulateTruck(st.scn, route).profit;
+    pushHistory();
+    if (dr) route[at.pos].dr = true; else delete route[at.pos].dr;
+    const delta = E.simulateTruck(st.scn, route).profit - before;
+    render();
+    toast((dr ? 'Running it as a dump & return' : 'Running it as a swap') + ' · day ' + (delta >= 0 ? '+' : '') + E.money(delta), delta >= 0 ? 'good' : 'bad');
   }
 
   function unassign() {
@@ -231,7 +258,7 @@
   // ---------- storage (this browser only) ----------
 
   function bestKey(id) {
-    return 'rolloff-rush:best:' + (id === 'daily' ? 'daily:' + E.dailySeed() : id);
+    return 'rolloff-rush:best:' + (id === 'daily' ? 'daily:' + E.dailySeed() : id) + (loadPace() === 'orders' ? ':orders' : '');
   }
 
   function loadBest(id) {
@@ -313,11 +340,11 @@
     });
     const onTruck = {};
     routes.forEach((r, ti) => r.forEach((it) => { onTruck[it.jobId] = ti; }));
-    const shown = st.phase === 'plan' ? st.scn.jobs.slice(0, st.arrived) : st.scn.jobs;
+    const shown = st.phase === 'plan' || st.phase === 'intro' ? st.scn.jobs.slice(0, st.arrived) : st.scn.jobs;
     const pins = shown.map((j) => {
       const ti = onTruck[j.id];
       const at = ' transform="translate(' + j.x * S + ' ' + j.y * S + ')">';
-      const title = '<title>' + esc(E.TYPE_NAMES[j.type] + ' ' + j.size + 'yd, ' + j.label + (j.win ? ', ' + j.win.label : '') +
+      const title = '<title>' + esc(nameOf(j) + ' ' + j.size + 'yd, ' + E.areaName(j) + ', ' + j.label + (j.win ? ', ' + j.win.label : '') +
         (ti != null ? ', on truck ' + (ti + 1) : st.queue.includes(j.id) ? ', waiting' : ', dropped')) + '</title>';
       if (ti != null) {
         // dispatched: a small dot in the truck's colour
@@ -336,7 +363,7 @@
         '<circle class="ring" r="6" fill="none" stroke="var(--' + j.type + ')" stroke-width="1.5"/>' +
         '<circle r="12" fill="transparent"/>' +
         '<path class="can" d="M-7 -4.5 H7 L5.2 4.5 H-5.2z" fill="var(--' + j.type + ')" stroke="var(--card)" stroke-width=".8"/>' +
-        '<text y="2.1" font-size="5.6" font-weight="800" fill="#fff" text-anchor="middle">' + LETTER[j.type] + j.size + '</text>' +
+        '<text y="2.1" font-size="' + (letterOf(j).length > 1 ? 4.4 : 5.6) + '" font-weight="800" fill="#fff" text-anchor="middle">' + letterOf(j) + j.size + '</text>' +
         (j.win ? '<text y="11" font-size="5" font-weight="800" text-anchor="middle" fill="var(--ink)" paint-order="stroke" stroke="var(--land)" stroke-width="2.5">' + j.win.label + '</text>' : '') +
         '</g>';
     }).join('');
@@ -373,8 +400,9 @@
       const sim = sims[ti];
       const stops = {};
       sim.stops.filter((s) => s.kind === 'job').forEach((s) => { stops[s.jobId] = s; });
-      const slot = (pos) => (!readOnly && st.sel
-        ? '<button class="slot" type="button" data-t="' + ti + '" data-p="' + pos + '" aria-label="Put it on truck ' + (ti + 1) + ' at stop ' + (pos + 1) + '">+</button>'
+      const here = (pos) => selAt && selAt.ti === ti && (pos === selAt.pos || pos === selAt.pos + 1);
+      const slot = (pos) => (!readOnly && st.sel && !here(pos)
+        ? '<button class="slot" type="button" data-t="' + ti + '" data-p="' + pos + '" aria-label="Put it on truck ' + (ti + 1) + ' at stop ' + (pos + 1) + '" title="Move it here">+</button>'
         : '');
       let chips = '';
       r.forEach((it, k) => {
@@ -382,10 +410,11 @@
         const s = stops[it.jobId];
         chips += slot(k);
         if (s.chained) chips += '<span class="link" title="Chained: no yard trip">chain</span>';
-        const sub = j.type === 'D' ? (j.win ? j.win.label : 'deliver') : 'to ' + E.dumpById(it.dump || sim.stops.find((x) => x.kind === 'dump' && x.jobId === j.id).dump).short;
+        const sub = j.type === 'D' ? (j.win ? j.win.label : 'deliver')
+          : (it.dr ? 'D&R ' : '') + 'to ' + E.dumpById(it.dump || sim.stops.find((x) => x.kind === 'dump' && x.jobId === j.id).dump).short;
         chips += '<button class="chip' + (s.late ? ' late' : '') + (selId === j.id ? ' sel' : '') + '" type="button" style="--c:var(--' + j.type + ')" data-chip="' + j.id + '"' +
-          ' aria-label="' + esc(E.TYPE_NAMES[j.type] + ' ' + j.size + ' yard, ' + j.label + (s.late ? ', late' : '')) + '">' +
-          '<b>' + LETTER[j.type] + j.size + '</b><small>' + sub + (j.type !== 'D' && !readOnly ? ' ▾' : '') + (j.win && j.type !== 'D' ? ' · ' + j.win.label : '') + '</small></button>';
+          ' aria-label="' + esc(nameOf(j) + ' ' + j.size + ' yard' + (it.dr ? ', run as a dump and return' : '') + ', ' + j.label + (s.late ? ', late' : '')) + '">' +
+          '<b>' + letterOf(j) + j.size + '</b><small>' + sub + (j.type !== 'D' && !readOnly ? ' ▾' : '') + (j.win && j.type !== 'D' ? ' · ' + j.win.label : '') + '</small></button>';
       });
       chips += slot(r.length);
       if (!r.length && !st.sel) chips = '<span class="hint">No jobs yet</span>';
@@ -413,8 +442,9 @@
 
   function renderCallsTitle() {
     const coaching = st.coach && st.phase === 'plan' && st.queue.length > 0;
-    const text = !coaching ? 'Tap a call, then a truck. Or drag it.'
-      : st.sel ? 'Now tap a truck' : 'Your first call! Tap it, or drag it to a truck';
+    const orders = st.pace === 'orders';
+    const text = !coaching ? (orders ? 'Today’s work orders. Tap one, then a truck. Or drag it.' : 'Tap a call, then a truck. Or drag it.')
+      : st.sel ? 'Now tap a truck' : orders ? 'Tap a work order, or drag it to a truck' : 'Your first call! Tap it, or drag it to a truck';
     const el = $('callsTitle');
     if (el.textContent !== text) el.textContent = text;
     el.classList.toggle('coach', coaching);
@@ -435,15 +465,16 @@
     $('queue').innerHTML = st.queue.map((id) => {
       const j = job(id);
       return '<button class="call' + (st.sel && st.sel.jobId === id ? ' sel' : '') + '" type="button" style="--c:var(--' + j.type + ')" data-call="' + id + '">' +
-        '<b>' + E.TYPE_NAMES[j.type] + ' · ' + j.size + 'yd</b>' +
-        '<small>' + esc(j.label) + '</small>' +
-        '<small>' + (j.win ? '<span class="win">' + j.win.label + ' only</span>' : 'Any time') + '</small>' +
-        '<span class="timer"><i></i></span></button>';
+        '<b>' + nameOf(j) + '</b>' +
+        '<small>' + j.size + 'yd · ' + E.areaName(j) + '</small>' +
+        '<small>' + (j.win ? '<span class="win">' + j.win.label + ' only</span>' : 'Any time') + ' · ' + esc(j.label) + '</small>' +
+        (st.pace === 'live' ? '<span class="timer"><i></i></span>' : '') + '</button>';
     }).join('');
     renderTimers();
   }
 
   function renderTimers() {
+    if (st.pace !== 'live') return;
     for (const el of document.querySelectorAll('.call[data-call]')) {
       const left = (st.holdUntil[el.dataset.call] - st.elapsed) / st.scn.hold;
       el.querySelector('.timer i').style.width = Math.max(0, left * 100).toFixed(1) + '%';
@@ -462,19 +493,47 @@
     if (!st.sel || st.phase !== 'plan') { bar.hidden = true; bar.innerHTML = ''; return; }
     const j = job(st.sel.jobId);
     const at = findOnBoard(j.id);
-    let h = '<p><b>' + E.TYPE_NAMES[j.type] + ' ' + j.size + 'yd</b> · ' + esc(j.label) + (j.win ? ' · ' + j.win.label + ' only' : '') +
-      '. ' + (at ? 'Tap a + to move it.' : 'Tap a truck, or a + to pick its spot.') + '</p>';
-    if (at && j.type !== 'D') {
-      const cur = st.routes[at.ti][at.pos].dump;
-      h += st.scn.dumps.map((d) => '<button type="button" data-act="dump" data-dump="' + d.id + '" aria-pressed="' + (cur === d.id) + '">Dump at ' + d.short + ' $' + d.fee + '</button>').join('');
+    let h = '<p><b>' + nameOf(j) + ' ' + j.size + 'yd</b> · ' + E.areaName(j) + ' · ' + esc(j.label) + (j.win ? ' · ' + j.win.label + ' only' : '') +
+      '<br><small>' + helpOf(j) + '</small></p>';
+    if (!at) {
+      h += '<p>Tap a truck to add it at the end, or a + to pick its spot.</p>';
+    } else {
+      if (j.type === 'E') {
+        const route = st.routes[at.ti];
+        const now = E.simulateTruck(st.scn, route).profit;
+        const runBtn = (dr, label) => {
+          const chosen = !!route[at.pos].dr === dr;
+          let note = '<small>chosen</small>';
+          if (!chosen) {
+            const trial = route.map((it, k) => (k === at.pos ? Object.assign({}, it, { dr }) : it));
+            const delta = Math.round(E.simulateTruck(st.scn, trial).profit - now);
+            note = '<small class="' + (delta > 0 ? 'up' : delta < 0 ? 'down' : '') + '">' + (delta > 0 ? '+' : '') + E.money(delta) + ' for the day</small>';
+          }
+          return '<button type="button" class="dumpbtn" data-act="run" data-dr="' + dr + '" aria-pressed="' + chosen + '">' + label + note + '</button>';
+        };
+        h += '<div class="grp"><span>Run as</span>' + runBtn(false, j.long ? 'Long swap' : 'Swap') + runBtn(true, 'Dump & return') + '</div>';
+      }
+      if (j.type !== 'D') {
+        const route = st.routes[at.ti];
+        const cur = route[at.pos].dump;
+        const now = E.simulateTruck(st.scn, route).profit;
+        // what switching would do to the whole day, so the choice is about dollars, not just the tip fee
+        const change = (d) => {
+          const trial = route.map((it, k) => (k === at.pos ? Object.assign({}, it, { dump: d.id }) : it));
+          const delta = Math.round(E.simulateTruck(st.scn, trial).profit - now);
+          return '<small class="' + (delta > 0 ? 'up' : delta < 0 ? 'down' : '') + '">' + (delta > 0 ? '+' : '') + E.money(delta) + ' for the day</small>';
+        };
+        h += '<div class="grp"><span>Dump at</span>' + st.scn.dumps.map((d) => '<button type="button" class="dumpbtn" data-act="dump" data-dump="' + d.id + '" aria-pressed="' + (cur === d.id) + '">' +
+          d.short + ' $' + d.fee + ' · ' + Math.round(E.roadMiles(j, d, E.RULES)) + ' mi' +
+          (cur === d.id ? '<small>chosen</small>' : change(d)) + '</button>').join('') + '</div>';
+      }
+      const others = st.routes.map((r, ti) => ti).filter((ti) => ti !== at.ti);
+      h += '<div class="grp"><span>Move</span>' +
+        others.map((ti) => '<button type="button" data-act="move" data-t="' + ti + '">To truck ' + (ti + 1) + '</button>').join('') +
+        '<button type="button" data-act="unassign">Off the trucks</button></div>' +
+        '<p class="note">To change the order, tap a dashed + box on a truck.</p>';
     }
-    if (at) {
-      st.routes.forEach((r, ti) => {
-        if (ti !== at.ti) h += '<button type="button" data-act="move" data-t="' + ti + '">To truck ' + (ti + 1) + '</button>';
-      });
-    }
-    if (at) h += '<button type="button" data-act="unassign">Back to calls</button>';
-    h += '<button type="button" data-act="cancel">Cancel</button>';
+    h += '<button type="button" data-act="cancel" class="done">' + (at ? 'Done' : 'Cancel') + '</button>';
     bar.hidden = false;
     bar.innerHTML = h;
   }
@@ -489,7 +548,7 @@
       $('callCount').textContent = st.arrived + ' of ' + st.scn.jobs.length;
     }
     $('profit').textContent = E.money(score.profit);
-    $('pauseBtn').disabled = st.phase !== 'plan';
+    $('pauseBtn').disabled = st.phase !== 'plan' || st.pace !== 'live';
     $('undoBtn').disabled = st.phase !== 'plan' || !st.history.length;
     const run = $('runBtn');
     run.classList.remove('ready');
@@ -530,32 +589,88 @@
   function openPanel(html) {
     $('panel').innerHTML = html;
     $('overlay').hidden = false;
-    const first = $('panel').querySelector('.primary, button');
+    const first = $('panel').querySelector('.primary') || $('panel').querySelector('button');
     if (first) first.focus({ preventScroll: true });
     $('panel').scrollTop = 0;
   }
 
   function closePanel() { $('overlay').hidden = true; }
 
+  function paceChoice() {
+    const opt = (pace, title, text) => '<button type="button" class="pace" data-act="pace" data-pace="' + pace + '" aria-pressed="' + (st.pace === pace) + '">' +
+      '<b>' + title + '</b><small>' + text + '</small></button>';
+    return '<div class="paces" role="group" aria-label="How calls come in">' +
+      opt('orders', 'Work orders', 'Every job for the day up front. No clock: plan at your own pace.') +
+      opt('live', 'Live calls', 'Calls ring in through the day, and callers hang up if they wait too long.') +
+      '</div>';
+  }
+
   function showIntro() {
+    const orders = st.pace === 'orders';
     openPanel(
       '<header><p>' + (st.level.number ? 'Level ' + st.level.number : 'Today’s board') + '</p><h2 id="panelTitle">' + esc(st.level.name) + '</h2></header>' +
       '<div class="body"><p><b>' + esc(st.level.lesson) + '</b></p>' +
+      paceChoice() +
       '<ol class="steps">' +
-      '<li>Tap a call, then tap a truck. Or drag it there.</li>' +
-      '<li>Trucks run left to right. Tap a job on a truck to move it, change its dump or take it off.</li>' +
-      '<li>Callers hang up if they wait too long. Place them all, run the day, and see if you beat the optimizer.</li>' +
+      '<li>Tap a job, then tap a truck. Or drag it there.</li>' +
+      '<li>Each truck runs its jobs left to right. Tap a job on a truck to pick its dump, move it to another truck or take it off.</li>' +
+      '<li>' + (orders ? 'Put every job on a truck' : 'Place every call before the caller hangs up') + ', run the day, and see if you beat the optimizer.</li>' +
       '</ol>' +
-      '<p>' + st.scn.trucks + ' trucks, ' + st.scn.jobs.length + ' calls. Each mile costs $' + E.RULES.costPerMile.toFixed(2) + ', and overtime starts at 5pm.</p>' +
-      '<div class="btns"><button class="primary" type="button" data-act="start">Start the shift</button><button type="button" data-act="levels">All levels</button></div></div>'
+      '<p>' + st.scn.trucks + ' trucks, ' + st.scn.jobs.length + ' jobs. A truck costs $' + E.RULES.truckPerHour + ' an hour while it’s out, each mile $' + E.RULES.costPerMile.toFixed(2) + ', and overtime starts at 5pm.</p>' +
+      '<div class="btns"><button class="primary" type="button" data-act="start">Start the shift</button><button type="button" data-act="guide">How to play</button><button type="button" data-act="levels">All levels</button></div></div>'
     );
+  }
+
+  // ---------- first-time walkthrough: the goal, the words, the board ----------
+
+  function canIcon(type) {
+    return '<svg class="can" viewBox="-8 -6 16 12" aria-hidden="true"><path d="M-7 -4.5 H7 L5.2 4.5 H-5.2z" fill="var(--' + type + ')"/></svg>';
+  }
+
+  const GUIDE = [
+    () => '<header><p>How to play · 1 of 3</p><h2 id="panelTitle">You’re the dispatcher</h2></header>' +
+      '<div class="body"><p>Roll-off jobs come in for the day. Your job is to put each one on a truck, in an order that keeps the trucks earning and off the empty roads.</p>' +
+      '<p>Every job pays. Truck time ($' + E.RULES.truckPerHour + ' an hour for the driver and truck), miles, dump fees, overtime past 5pm and late arrivals cost. The number at the top is your projected profit for the day.</p>' +
+      '<p>When you run the day, an optimizer plans the same jobs with the same trucks and shows you, in dollars, where your board won or lost.</p>',
+    () => '<header><p>How to play · 2 of 3</p><h2 id="panelTitle">The jobs</h2></header>' +
+      '<div class="body"><ul class="terms">' +
+      ['D', 'P', 'E', 'R'].map((t) => '<li>' + canIcon(t) + '<div><b>' + E.TYPE_NAMES[t] + '</b> <span class="tag">' + LETTER[t] + '</span><br><small>' + E.TYPE_HELP[t] + '</small></div></li>').join('') +
+      '<li>' + canIcon('E') + '<div><b>Long swap</b> <span class="tag">LS</span><br><small>' + E.LONG_SWAP_HELP + '</small></div></li>' +
+      '</ul><p><b>Swap or dump & return? Your call.</b> Tap a swap on a truck to run it as a dump & return. No empty to fetch, no shuffle, but two trips to the dump. Close to a dump, it often wins.</p>' +
+      '<p><b>Chain it.</b> After a removal or swap is dumped, the truck has an empty can on it. Send it straight to a delivery or swap of the same size and you skip a trip back to the yard. Chains are where the money is.</p>' +
+      '<p>Sizes are in yards: a D30 is a 30-yard delivery.</p>',
+    () => '<header><p>How to play · 3 of 3</p><h2 id="panelTitle">Reading the board</h2></header>' +
+      '<div class="body"><ul class="terms plain">' +
+      '<li><div><b>The map.</b> Trucks start and end at the <b>Yard</b>, where the empty cans are. <b>Transfer</b> is close in but $' + E.dumpById('T').fee + ' a load. <b>County</b> is out east, $' + E.dumpById('C').fee + ' a load with a ' + E.dumpById('C').wait + ' minute line.</div></li>' +
+      '<li><div><b>Each job</b> says what part of town it’s in and how far it is to each dump, so you can plan by area.</div></li>' +
+      '<li><div><b>AM</b> jobs must be reached by noon, <b>PM</b> jobs not before noon. A late arrival costs $' + E.RULES.latePenalty + '.</div></li>' +
+      '<li><div><b>Truck rows</b> run left to right through the day. The bar under each one shows driving, work and dump time from 7am; red is empty miles.</div></li>' +
+      '</ul>',
+  ];
+
+  function showGuide(step) {
+    const last = step === GUIDE.length - 1;
+    openPanel(GUIDE[step]() +
+      '<div class="btns"><button class="primary" type="button" data-act="' + (last ? 'guide-done' : 'guide-step') + '" data-step="' + (step + 1) + '">' + (last ? 'Got it' : 'Next') + '</button>' +
+      (step ? '<button type="button" data-act="guide-step" data-step="' + (step - 1) + '">Back</button>' : '<button type="button" data-act="guide-done">Skip</button>') +
+      '</div></div>');
+  }
+
+  function guideSeen() {
+    try { return localStorage.getItem('rolloff-rush:guide') === 'seen'; } catch (e) { return false; }
+  }
+
+  function finishGuide() {
+    try { localStorage.setItem('rolloff-rush:guide', 'seen'); } catch (e) { /* private mode: shown again next visit */ }
+    if (st.phase === 'intro') showIntro();
+    else closePanel();
   }
 
   function showPause() {
     openPanel(
       '<header><p>' + esc(levelTitle()) + '</p><h2 id="panelTitle">Paused</h2></header>' +
       '<div class="body"><p>The clock is stopped. Nobody hangs up while you’re away.</p>' +
-      '<div class="btns"><button class="primary" type="button" data-act="close">Resume</button><button type="button" data-act="levels">All levels</button></div></div>'
+      '<div class="btns"><button class="primary" type="button" data-act="close">Resume</button><button type="button" data-act="guide">How to play</button><button type="button" data-act="levels">All levels</button></div></div>'
     );
   }
 
@@ -569,7 +684,7 @@
         return '<li><button type="button" data-act="level" data-level="' + l.id + '"><span><b>' + (l.number ? 'Level ' + l.number + ' · ' : '') + esc(l.name) + '</b><br><small>' +
           l.trucks + ' trucks · ' + l.jobs + ' calls</small></span><small>' + (best == null ? 'not played' : 'best ' + E.money(best)) + '</small></button></li>';
       }).join('') +
-      '</ul><div class="btns"><button type="button" data-act="close">Back</button></div></div>'
+      '</ul><div class="btns"><button type="button" data-act="close">Back</button><button type="button" data-act="guide">How to play</button></div></div>'
     );
   }
 
@@ -584,7 +699,7 @@
     const r = st.result;
     const url = location.href.split('#')[0] + '#' + st.levelId;
     return 'Roll-off Rush · ' + levelTitle() + ': I ran a ' + E.money(r.mine.profit) + ' day, ' + r.grade.pct +
-      '% of the optimizer, with ' + r.mine.chains + ' chains. Think you can build a better board? ' + url;
+      '% of the optimizer' + (st.pace === 'orders' ? ' (work orders)' : '') + ', with ' + r.mine.chains + ' chains. Think you can build a better board? ' + url;
   }
 
   function showResult() {
@@ -635,12 +750,17 @@
     closePanel();
     newGame(id || 'level-1');
     render();
-    showIntro();
+    if (guideSeen()) showIntro();
+    else showGuide(0);
   }
 
   function startShift() {
     closePanel();
     st.phase = 'plan';
+    if (st.pace === 'orders') {
+      while (!allIn()) arrive();
+      st.dirty = false;
+    }
     render();
     startTimer();
   }
@@ -659,7 +779,7 @@
     const g = document.createElement('div');
     g.className = 'ghost';
     g.style.setProperty('--c', 'var(--' + j.type + ')');
-    g.textContent = LETTER[j.type] + j.size + ' · ' + j.label;
+    g.textContent = letterOf(j) + j.size + ' · ' + j.label;
     document.body.appendChild(g);
     drag.ghost = g;
     drag.el.classList.add('drag-src');
@@ -803,6 +923,10 @@
     }
     const act = t.dataset.act;
     if (act === 'start') startShift();
+    else if (act === 'pace') { st.pace = t.dataset.pace; savePace(st.pace); showIntro(); }
+    else if (act === 'guide') showGuide(0);
+    else if (act === 'guide-step') showGuide(Number(t.dataset.step));
+    else if (act === 'guide-done') finishGuide();
     else if (act === 'levels') showLevels();
     else if (act === 'close') { closePanel(); if (st.phase === 'intro') showIntro(); }
     else if (act === 'level') {
@@ -811,6 +935,7 @@
       else location.hash = id;
     }
     else if (act === 'dump') setDump(t.dataset.dump);
+    else if (act === 'run') setRun(t.dataset.dr === 'true');
     else if (act === 'move') place(Number(t.dataset.t), st.routes[t.dataset.t].length);
     else if (act === 'unassign') unassign();
     else if (act === 'cancel') { st.sel = null; render(); }
@@ -840,7 +965,7 @@
   const hot = window.claude && window.claude.hot;
   if (hot && hot.snapshot) {
     hot.snapshot(() => st && st.phase === 'plan'
-      ? { levelId: st.levelId, elapsed: st.elapsed, arrived: st.arrived, routes: st.routes, queue: st.queue, missed: st.missed, holdUntil: st.holdUntil }
+      ? { levelId: st.levelId, pace: st.pace, elapsed: st.elapsed, arrived: st.arrived, routes: st.routes, queue: st.queue, missed: st.missed, holdUntil: st.holdUntil }
       : {});
   }
 
@@ -849,7 +974,7 @@
     if (data && data.levelId && (!id || id === data.levelId)) {
       newGame(data.levelId);
       Object.assign(st, {
-        phase: 'plan', coach: false, elapsed: data.elapsed, arrived: data.arrived, routes: data.routes,
+        phase: 'plan', coach: false, pace: data.pace || 'live', elapsed: data.elapsed, arrived: data.arrived, routes: data.routes,
         queue: data.queue, missed: data.missed, holdUntil: data.holdUntil,
       });
       render();

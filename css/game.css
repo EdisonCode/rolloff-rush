@@ -15,6 +15,7 @@
   --D: #2f6fd6;
   --P: #e07b24;
   --E: #148f84;
+  --R: #7b4fc9;
   --t0: #1d4f91;
   --t1: #b4235a;
   --t2: #7a5a00;
@@ -186,6 +187,15 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: var(--soft); }
   border: 1px solid var(--line); background: var(--bg);
 }
 .selbar button[aria-pressed=true] { background: var(--steel); color: #fff; border-color: var(--steel); }
+.selbar p small { color: var(--soft); font-size: 14px; }
+.selbar .grp { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.selbar .grp > span { flex: 0 0 4.5em; font-size: 14px; font-weight: 600; color: var(--soft); }
+.selbar .note { font-size: 14px; color: var(--soft); }
+.selbar .dumpbtn { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; padding-block: 4px; line-height: 1.25; }
+.selbar .dumpbtn small { font-size: 13px; font-weight: 700; opacity: .85; }
+.selbar .dumpbtn small.up { color: var(--E); opacity: 1; }
+.selbar .dumpbtn small.down { color: var(--alert); opacity: 1; }
+.selbar .done { margin-left: auto; font-weight: 600; }
 
 .run {
   min-height: 52px; border: 0; border-radius: 12px;
@@ -215,6 +225,21 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: var(--soft); }
 .panel .body { padding: 18px 24px 24px; }
 .panel .body > p { margin: 0 0 14px; max-width: 62ch; }
 .steps { margin: 0 0 18px; padding-left: 22px; }
+.paces { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 16px; }
+.pace {
+  text-align: left; padding: 10px 12px; border-radius: 10px;
+  border: 2px solid var(--line); background: var(--bg);
+}
+.pace b { display: block; }
+.pace small { display: block; font-size: 14px; color: var(--soft); line-height: 1.35; }
+.pace[aria-pressed=true] { border-color: var(--steel); box-shadow: 0 0 0 1px var(--steel) inset; }
+.pace[aria-pressed=true] b::after { content: " ✓"; color: var(--steel); }
+@media (max-width: 480px) { .paces { grid-template-columns: minmax(0, 1fr); } }
+.terms { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 10px; }
+.terms li { display: flex; gap: 12px; align-items: flex-start; }
+.terms .can { flex: 0 0 34px; height: 26px; margin-top: 2px; }
+.terms small { font-size: 15px; color: var(--soft); }
+.terms .tag { font-size: 13px; font-weight: 800; padding: 0 6px; border-radius: 4px; background: var(--bg); color: var(--soft); }
 .steps li { margin-bottom: 6px; }
 .btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 .btns button {
@@ -292,6 +317,8 @@ body.dragging .lane { border-style: dashed; }
   .selbar { padding: 8px 10px; gap: 6px; }
   .selbar p { font-size: 14px; }
   .selbar button { flex: 1 1 auto; padding: 0 8px; font-size: 14px; }
+  .selbar .grp > span { flex: 1 1 100%; }
+  .selbar .grp button { flex: 1 1 0; }
   /* the map scrolls away on a phone, so messages are pinned to the screen */
   .toast { position: fixed; z-index: 30; left: 12px; right: 12px; top: 12px; bottom: auto; }
 }
