@@ -5,6 +5,9 @@
  */
 {
   const E = window.DispatchEngine;
+  const P = window.DispatchProgress;
+  const Card = window.DispatchCard;
+  const Builder = window.DispatchBuilder;
   const S = 10; // svg units per mile
   const T0 = E.RULES.shiftStart;
   const SPAN = 11 * 60; // lanes show 7am to 6pm
@@ -17,6 +20,10 @@
   const helpOf = (j) => (j.long ? E.LONG_SWAP_HELP : E.TYPE_HELP[j.type]);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const today = () => P.dayNumber(new Date());
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+  const starsHtml = (n) => '<span class="stars" role="img" aria-label="' + n + ' of 3 stars">' + '★'.repeat(n) + '<i>' + '★'.repeat(3 - n) + '</i></span>';
+  const starsText = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 
   let st = null;
   let ticker = null;
@@ -30,8 +37,11 @@
 
   // ---------- state ----------
 
+  const isCustom = (id) => id.startsWith('b=');
+
   function levelFor(id) {
     if (id === 'daily') return Object.assign({}, E.DAILY, { seed: E.dailySeed() });
+    if (isCustom(id)) return E.customLevel(E.decodeBoard(id.slice(2))); // throws if the link is damaged
     return E.LEVELS.find((l) => l.id === id) || E.LEVELS[0];
   }
 
@@ -55,8 +65,18 @@
       queue: [], missed: [], holdUntil: {},
       coach: level.id === 'level-1' && loadBest('level-1') == null, // walk a new player through one call
       sel: null, history: [], result: null, view: 'mine', runClock: null,
+      day: today(), par: null, goalStars: 0,
     };
     drawScenery();
+  }
+
+  // The optimizer's day on this board: the target the stars are measured against.
+  function par() {
+    if (!st.par) {
+      const opt = E.optimize(st.scn);
+      st.par = { opt, best: E.scorePlan(st.scn, opt) };
+    }
+    return st.par;
   }
 
   function job(id) { return st.scn.jobById[id]; }
@@ -227,9 +247,25 @@
     while (!allIn()) st.missed.push(st.scn.jobs[st.arrived++].id);
     st.sel = null;
     const mine = E.scorePlan(st.scn, { routes: st.routes });
-    const opt = E.optimize(st.scn);
-    const best = E.scorePlan(st.scn, opt);
-    st.result = { mine, opt, best, tips: E.explain(st.scn, mine, best), grade: E.grade(mine.profit, best.profit) };
+    const { opt, best } = par();
+    const grade = E.grade(mine.profit, best.profit);
+    const stars = P.stars(grade.pct);
+    const before = career();
+    const prev = before.boards.find((b) => b.id === st.levelId);
+    progress = P.record(progress, {
+      boardId: st.levelId, daily: st.levelId === 'daily', custom: !!st.level.custom, day: st.day,
+      pct: grade.pct, profit: mine.profit, jobs: st.scn.jobs.length - mine.missed.length, chains: mine.chains,
+    });
+    saveProgress();
+    const after = career();
+    st.result = {
+      mine, opt, best, tips: E.explain(st.scn, mine, best), grade, stars,
+      next: stars < 3 ? P.nextStar(mine.profit, best.profit) : null,
+      newStars: after.stars - before.stars,
+      promoted: after.rank !== before.rank ? after.rank : null,
+      prevBest: prev && prev.played ? prev.pct : null,
+      streak: after.streak,
+    };
     saveBest(mine.profit);
     st.phase = 'run';
     stopTimers();
@@ -271,6 +307,47 @@
       if (prev == null || profit > prev) localStorage.setItem(bestKey(st.levelId), String(Math.round(profit)));
     } catch (e) { /* private mode: scores simply are not remembered */ }
   }
+
+  // Stars, streak and totals: one small record, kept in memory when storage is off.
+  const PROGRESS_KEY = 'rolloff-rush:progress';
+
+  function loadProgress() {
+    let raw = null;
+    try { raw = localStorage.getItem(PROGRESS_KEY); } catch (e) { /* private mode: progress lasts this visit */ }
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (p && p.v === 1) return p;
+    }
+    return importBests();
+  }
+
+  function saveProgress() {
+    try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress)); } catch (e) { /* private mode: progress lasts this visit */ }
+  }
+
+  // Players from before stars existed have a best profit per level. Grade those so their stars are waiting.
+  function importBests() {
+    let p = P.empty();
+    for (const l of E.LEVELS) {
+      let best = null;
+      for (const pace of ['', ':orders']) {
+        let v = null;
+        try { v = localStorage.getItem('rolloff-rush:best:' + l.id + pace); } catch (e) { /* private mode: nothing to bring over */ }
+        if (v != null && (best == null || Number(v) > best)) best = Number(v);
+      }
+      if (best == null) continue;
+      const scn = E.makeScenario(l);
+      const top = E.scorePlan(scn, E.optimize(scn)).profit;
+      p = P.record(p, { boardId: l.id, daily: false, day: today(), pct: E.grade(best, top).pct, profit: best, jobs: 0, chains: 0 });
+    }
+    p.totals = P.empty().totals; // the old scores carry no counts of days or jobs
+    return p;
+  }
+
+  let progress = loadProgress();
+  saveProgress();
+
+  function career() { return P.career(progress, E.LEVELS.map((l) => l.id), today()); }
 
   // ---------- drawing: map ----------
 
@@ -547,6 +624,7 @@
       $('callCount').previousElementSibling.textContent = 'Calls';
       $('callCount').textContent = st.arrived + ' of ' + st.scn.jobs.length;
     }
+    $('profit').previousElementSibling.textContent = 'Projected profit';
     $('profit').textContent = E.money(score.profit);
     $('pauseBtn').disabled = st.phase !== 'plan' || st.pace !== 'live';
     $('undoBtn').disabled = st.phase !== 'plan' || !st.history.length;
@@ -562,7 +640,29 @@
     if (!st.queue.length) run.classList.add('ready');
   }
 
+  // The star target, shown where the player decides whether the board is good enough to run.
+  function renderGoal(score) {
+    const el = $('goal');
+    if (st.phase !== 'plan' || st.view !== 'mine') { el.hidden = true; return; }
+    const best = par().best.profit;
+    const n = P.stars(E.grade(score.profit, best).pct);
+    const next = n < 3 ? P.nextStar(score.profit, best) : null;
+    const text = !st.routes.some((r) => r.length) ? 'Three stars at ' + E.money(P.profitForStar(3, best)) + ' profit'
+      : next ? E.money(next.dollars) + ' more for ' + ['the first star', 'two stars', 'three stars'][next.star - 1]
+      : 'Three stars. Run it, or squeeze out more.';
+    const html = starsHtml(n) + '<span>' + text + '</span>';
+    if (el.innerHTML !== html) el.innerHTML = html;
+    el.hidden = false;
+    if (n > st.goalStars) {
+      el.classList.remove('pop');
+      void el.offsetWidth; // restart the animation
+      el.classList.add('pop');
+    }
+    st.goalStars = n;
+  }
+
   function render() {
+    if (st.phase === 'build') return; // the builder draws the map and its own panel
     const routes = st.view === 'opt' && st.result ? st.result.opt.routes : st.routes;
     const sims = routes.map((r) => E.simulateTruck(st.scn, r));
     const score = st.view === 'opt' && st.result ? st.result.best : E.scorePlan(st.scn, { routes });
@@ -571,6 +671,7 @@
     renderLanes(routes, sims, st.view === 'opt' || st.phase !== 'plan');
     renderSelBar();
     renderHeader(score);
+    renderGoal(score);
   }
 
   // ---------- toast ----------
@@ -605,11 +706,20 @@
       '</div>';
   }
 
+  // Stars held on a board: a level's best day, or today's best on the daily board.
+  function boardStars(id) {
+    const c = career();
+    if (id === 'daily') return P.stars(c.todayPct);
+    const b = c.boards.find((x) => x.id === id);
+    return b ? b.stars : 0; // a custom board keeps no record
+  }
+
   function showIntro() {
     const orders = st.pace === 'orders';
     openPanel(
-      '<header><p>' + (st.level.number ? 'Level ' + st.level.number : 'Today’s board') + '</p><h2 id="panelTitle">' + esc(st.level.name) + '</h2></header>' +
+      '<header><p>' + (st.level.number ? 'Level ' + st.level.number : st.level.custom ? 'Custom board' : 'Today’s board') + '</p><h2 id="panelTitle">' + esc(st.level.name) + '</h2></header>' +
       '<div class="body"><p><b>' + esc(st.level.lesson) + '</b></p>' +
+      '<p class="starline">' + starsHtml(boardStars(st.levelId)) + ' <span>One star at ' + P.STAR_AT[0] + '% of the optimizer’s profit, two at ' + P.STAR_AT[1] + '%, three at ' + P.STAR_AT[2] + '%.</span></p>' +
       paceChoice() +
       '<ol class="steps">' +
       '<li>Tap a job, then tap a truck. Or drag it there.</li>' +
@@ -631,7 +741,8 @@
     () => '<header><p>How to play · 1 of 3</p><h2 id="panelTitle">You’re the dispatcher</h2></header>' +
       '<div class="body"><p>Roll-off jobs come in for the day. Your job is to put each one on a truck, in an order that keeps the trucks earning and off the empty roads.</p>' +
       '<p>Every job pays. Truck time ($' + E.RULES.truckPerHour + ' an hour for the driver and truck), miles, dump fees, overtime past 5pm and late arrivals cost. The number at the top is your projected profit for the day.</p>' +
-      '<p>When you run the day, an optimizer plans the same jobs with the same trucks and shows you, in dollars, where your board won or lost.</p>',
+      '<p>When you run the day, an optimizer plans the same jobs with the same trucks and shows you, in dollars, where your board won or lost. ' +
+      'Get close to its profit and you earn up to three stars; stars move you up from new hire to lead dispatcher.</p>',
     () => '<header><p>How to play · 2 of 3</p><h2 id="panelTitle">The jobs</h2></header>' +
       '<div class="body"><ul class="terms">' +
       ['D', 'P', 'E', 'R'].map((t) => '<li>' + canIcon(t) + '<div><b>' + E.TYPE_NAMES[t] + '</b> <span class="tag">' + LETTER[t] + '</span><br><small>' + E.TYPE_HELP[t] + '</small></div></li>').join('') +
@@ -676,15 +787,18 @@
 
   function showLevels() {
     const all = E.LEVELS.concat([E.DAILY]);
+    const c = career();
     openPanel(
-      '<header><p>Roll-off Rush</p><h2 id="panelTitle">Pick a board</h2></header>' +
+      '<header><p>' + esc(c.rank) + ' · ' + c.stars + ' of ' + c.maxStars + ' stars' + (c.streak > 1 ? ' · ' + c.streak + '-day daily streak' : '') + '</p><h2 id="panelTitle">Pick a board</h2></header>' +
       '<div class="body"><ul class="levels">' +
       all.map((l) => {
         const best = loadBest(l.id);
         return '<li><button type="button" data-act="level" data-level="' + l.id + '"><span><b>' + (l.number ? 'Level ' + l.number + ' · ' : '') + esc(l.name) + '</b><br><small>' +
-          l.trucks + ' trucks · ' + l.jobs + ' calls</small></span><small>' + (best == null ? 'not played' : 'best ' + E.money(best)) + '</small></button></li>';
+          l.trucks + ' trucks · ' + l.jobs + ' calls</small></span><span class="held">' + starsHtml(boardStars(l.id)) + '<br><small>' +
+          (best == null ? (l.id === 'daily' ? 'new every day' : 'not played') : 'best ' + E.money(best)) + '</small></span></button></li>';
       }).join('') +
-      '</ul><div class="btns"><button type="button" data-act="close">Back</button><button type="button" data-act="guide">How to play</button></div></div>'
+      '</ul>' + (c.nextRank ? '<p class="nextrank">' + plural(c.nextRank.stars, 'more star') + ' to ' + esc(c.nextRank.name) + '.</p>' : '') +
+      '<div class="btns"><button type="button" data-act="close">Back</button><button type="button" data-act="build">Build a board</button><button type="button" data-act="card">My dispatcher card</button><button type="button" data-act="guide">How to play</button></div></div>'
     );
   }
 
@@ -698,8 +812,11 @@
   function shareText() {
     const r = st.result;
     const url = location.href.split('#')[0] + '#' + st.levelId;
-    return 'Roll-off Rush · ' + levelTitle() + ': I ran a ' + E.money(r.mine.profit) + ' day, ' + r.grade.pct +
-      '% of the optimizer' + (st.pace === 'orders' ? ' (work orders)' : '') + ', with ' + r.mine.chains + ' chains. Think you can build a better board? ' + url;
+    const when = st.levelId === 'daily' ? ' · ' + new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+    return 'Roll-off Rush · ' + levelTitle() + (st.level.custom ? ' (custom board)' : '') + when + ' ' + starsText(r.stars) + '\n' +
+      'I ran a ' + E.money(r.mine.profit) + ' day, ' + r.grade.pct + '% of the optimizer' + (st.pace === 'orders' ? ' (work orders)' : '') +
+      ', with ' + plural(r.mine.chains, 'chain') + (st.levelId === 'daily' && r.streak > 1 ? ' · ' + r.streak + '-day streak' : '') + '.\n' +
+      (st.level.custom ? 'Can you beat me on this board? ' : 'Think you can build a better board? ') + url;
   }
 
   function showResult() {
@@ -714,6 +831,7 @@
       '<div><span>Optimizer’s day</span><b>' + E.money(r.best.profit) + '</b></div></div>' +
       '<div class="meter" role="img" aria-label="' + r.grade.pct + ' percent of the optimizer"><i style="width:' + Math.max(0, Math.min(100, r.grade.pct)) + '%"></i></div>' +
       '<p>You made ' + r.grade.pct + '% of what the optimizer made from the same calls.</p>' +
+      '<div class="earned">' + starsHtml(r.stars) + '<ul>' + earnedNotes(r).map((t) => '<li>' + t + '</li>').join('') + '</ul></div>' +
       '<div class="cmp">' +
       cmpRow('Empty miles', r.mine.deadMiles, r.best.deadMiles, n) +
       cmpRow('Tip fees', r.mine.fees, r.best.fees, E.money) +
@@ -727,28 +845,196 @@
         ? '<ul class="tips">' + tips.map((t) => '<li><b>' + esc(t.title) + ' · about ' + E.money(t.dollars) + '</b><small>' + esc(t.detail) + '</small></li>').join('') + '</ul>'
         : '<p>Nothing to coach: your board matched or beat the machine on every measure. Try the next one.</p>') +
       '<div class="btns">' +
-      '<button class="primary" type="button" data-act="level" data-level="' + next + '">' + (next === 'daily' ? 'Today’s board' : 'Next level') + '</button>' +
+      (st.level.custom
+        ? '<button class="primary" type="button" data-act="copy">' + (canShareText() ? 'Share my result and the board' : 'Copy my result and the link') + '</button>' +
+          '<button type="button" data-act="remix">Remix this board</button>' +
+          '<button type="button" data-act="build-new">Build my own</button>'
+        : '<button class="primary" type="button" data-act="level" data-level="' + next + '">' + (next === 'daily' ? 'Today’s board' : 'Next level') + '</button>') +
       '<button type="button" data-act="opt">See the optimizer’s board</button>' +
       '<button type="button" data-act="level" data-level="' + st.levelId + '">Play again</button>' +
-      '<button type="button" data-act="copy">Copy my result</button>' +
-      '</div><p id="copyNote" style="margin-top:12px;font-size:14px;color:var(--soft)"></p></div>'
+      (st.level.custom ? '' : '<button type="button" data-act="copy">' + (canShareText() ? 'Share my result' : 'Copy my result') + '</button>') +
+      '<button type="button" data-act="card">My dispatcher card</button>' +
+      '</div><p id="copyNote" class="fine"></p></div>'
     );
   }
 
-  function copyResult() {
-    const text = shareText();
-    const note = $('copyNote');
+  // What this day did for the player's progress, most exciting first.
+  function earnedNotes(r) {
+    const notes = [];
+    if (r.promoted) notes.push('<b>Promoted to ' + esc(r.promoted) + '.</b>');
+    if (st.level.custom) notes.push('A custom board: the stars are for bragging, not for rank.');
+    if (r.newStars > 0) notes.push('<b>' + plural(r.newStars, 'new star') + '</b> on this board.');
+    else if (r.prevBest != null && r.prevBest > r.grade.pct) notes.push('Your best here is still ' + r.prevBest + '%.');
+    if (r.next) notes.push(E.money(r.next.dollars) + ' more would have earned ' + ['the first star', 'the second star', 'the third star'][r.next.star - 1] + '.');
+    if (st.levelId === 'daily') notes.push(r.streak > 1 ? 'Daily streak: ' + r.streak + ' days in a row.' : 'Come back tomorrow to start a daily streak.');
+    if (!notes.length) notes.push('Three stars. Nothing left to earn on this board.');
+    return notes;
+  }
+
+  // On a phone the share sheet is the natural way out; on a desk, the clipboard is.
+  function canShareText() {
+    return !!navigator.share && matchMedia('(pointer: coarse)').matches;
+  }
+
+  function copyText(text, note) {
     const fallback = () => { note.textContent = text; };
     try {
       navigator.clipboard.writeText(text).then(() => { note.textContent = 'Copied. Paste it anywhere.'; }, fallback);
     } catch (e) { fallback(); }
   }
 
+  function shareOrCopy(text) {
+    const note = $('copyNote');
+    if (!canShareText()) return copyText(text, note);
+    navigator.share({ text }).catch((e) => { if (e.name !== 'AbortError') copyText(text, note); });
+  }
+
+  // ---------- the dispatcher card: progress as a picture to post ----------
+
+  function siteUrl() { return location.href.split('#')[0]; }
+
+  function cardData() {
+    const c = career();
+    const facts = [];
+    if (c.streak > 1) facts.push(c.streak + '-day daily streak');
+    if (c.beaten) facts.push('Matched the optimizer on ' + plural(c.beaten, 'board'));
+    if (c.totals.chains) facts.push(plural(c.totals.chains, 'chain') + ' built');
+    if (c.totals.jobs) facts.push(plural(c.totals.jobs, 'job') + ' dispatched');
+    if (!facts.length) facts.push('First shift still ahead');
+    const rows = E.LEVELS.map((l, i) => ({
+      name: 'Level ' + l.number + ' · ' + l.name,
+      note: c.boards[i].played ? c.boards[i].pct + '% of the optimizer' : 'Not played yet',
+      stars: c.boards[i].stars,
+    }));
+    rows.push({
+      name: E.DAILY.name,
+      note: c.daily.plays ? 'Best ' + c.daily.bestPct + '% · longest streak ' + plural(c.daily.bestStreak, 'day') : 'Not played yet',
+      stars: P.stars(c.daily.bestPct),
+    });
+    const canonical = document.querySelector('link[rel=canonical]');
+    return {
+      rank: c.rank, stars: c.stars, maxStars: c.maxStars, facts, rows,
+      host: new URL(canonical ? canonical.href : siteUrl()).host,
+      alt: 'Dispatcher card: ' + c.rank + ', ' + c.stars + ' of ' + c.maxStars + ' stars. ' + rows.map((r) => r.name + ', ' + plural(r.stars, 'star')).join('. ') + '.',
+      text: 'I’m a ' + c.rank + ' on Roll-off Rush: ' + c.stars + ' of ' + c.maxStars + ' stars' +
+        (c.streak > 1 ? ', ' + c.streak + '-day daily streak' : '') + (c.beaten ? ', matched the optimizer on ' + plural(c.beaten, 'board') : '') +
+        '. It’s a free roll-off dispatch game. Think you can build a better board? ' + siteUrl(),
+    };
+  }
+
+  let cardFile = null; // made when the panel opens, so the share button can use it straight away
+  const CARD_NAME = 'rolloff-rush-dispatcher-card.png';
+
+  function canShareFiles() {
+    try { return !!navigator.canShare && navigator.canShare({ files: [new File([''], CARD_NAME, { type: 'image/png' })] }); } catch (e) { return false; }
+  }
+
+  function showCard() {
+    const data = cardData();
+    const c = career();
+    cardFile = null;
+    openPanel(
+      '<header><p>Roll-off Rush</p><h2 id="panelTitle">Your dispatcher card</h2></header>' +
+      '<div class="body"><canvas id="cardCanvas" class="cardimg" width="' + Card.W + '" height="' + Card.H + '" role="img" aria-label="' + esc(data.alt) + '"></canvas>' +
+      '<p>' + (c.nextRank ? plural(c.nextRank.stars, 'more star') + ' to ' + esc(c.nextRank.name) + '. ' : 'Every star earned. ') +
+      'Post it and dare your crew to build a better board.</p>' +
+      '<div class="btns">' +
+      (canShareFiles() ? '<button class="primary" type="button" data-act="card-share">Share</button>' : '') +
+      '<button type="button"' + (canShareFiles() ? '' : ' class="primary"') + ' data-act="card-save">Download image</button>' +
+      '<button type="button" data-act="card-copy">Copy text</button>' +
+      '<button type="button" data-act="card-back">Back</button>' +
+      '</div><p id="copyNote" class="fine"></p>' +
+      '<p class="fine">Drawn in your browser from scores kept in your browser. Nothing is uploaded unless you share it.</p></div>'
+    );
+    const fail = (e) => { $('copyNote').textContent = 'The card could not be made: ' + e.message; };
+    Card.fontsReady().then(() => {
+      const canvas = $('cardCanvas');
+      if (!canvas) return null; // the panel was closed while the font loaded
+      Card.draw(canvas, data);
+      return Card.toBlob(canvas);
+    }).then((blob) => { if (blob) cardFile = new File([blob], CARD_NAME, { type: 'image/png' }); }).catch(fail);
+  }
+
+  function cardNotReady() {
+    if (cardFile) return false;
+    $('copyNote').textContent = 'The card is still being drawn. Try again in a moment.';
+    return true;
+  }
+
+  function shareCard() {
+    if (cardNotReady()) return;
+    navigator.share({ files: [cardFile], text: cardData().text })
+      .catch((e) => { if (e.name !== 'AbortError') $('copyNote').textContent = 'Sharing did not work here (' + e.message + '). Download the image instead.'; });
+  }
+
+  function saveCard() {
+    if (cardNotReady()) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(cardFile);
+    a.download = CARD_NAME;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    $('copyNote').textContent = 'Saved as ' + CARD_NAME + '.';
+  }
+
   // ---------- flow ----------
+
+  // ---------- the board builder ----------
+
+  function clearDraft() {
+    try { localStorage.removeItem('rolloff-rush:draft'); } catch (e) { /* private mode: there was no draft */ }
+  }
+
+  function showBadLink(what, e) {
+    openPanel(
+      '<header><p>Roll-off Rush</p><h2 id="panelTitle">That link didn’t work</h2></header>' +
+      '<div class="body"><p>' + what + ' Ask whoever sent it to copy the whole link again.</p>' +
+      '<p class="fine">' + esc(e.message) + '</p>' +
+      '<div class="btns"><button class="primary" type="button" data-act="home">Play Level 1</button><button type="button" data-act="build">Build a board</button></div></div>'
+    );
+  }
+
+  function setBuilding(on) {
+    document.body.classList.toggle('building', on);
+    $('playSide').hidden = on;
+    $('builder').hidden = !on;
+    if (!on) Builder.close();
+  }
+
+  function openBuilder(code) {
+    newGame('level-1'); // a parked board behind the builder, so the page always has one
+    st.phase = 'build';
+    setBuilding(true);
+    $('levelName').textContent = 'Board builder';
+    $('callCount').previousElementSibling.textContent = 'Jobs';
+    $('profit').previousElementSibling.textContent = 'Optimizer’s day';
+    $('pauseBtn').disabled = true;
+    $('undoBtn').disabled = true;
+    const opts = {
+      code, scenery: sceneryHtml, toast,
+      onPlay: (c) => { location.hash = 'b=' + c; },
+      onLink: (c, note) => copyText(siteUrl() + '#b=' + c, note),
+      onCount: (n) => { $('callCount').textContent = n + ' of ' + E.BOARD_LIMITS.jobs; },
+      onPar: (profit) => { $('profit').textContent = profit == null ? '—' : E.money(profit); },
+    };
+    try { Builder.open(opts); } catch (e) {
+      Builder.open(Object.assign({}, opts, { code: null }));
+      showBadLink('The board in that link can’t be opened to remix.', e);
+    }
+  }
 
   function load(id) {
     closePanel();
-    newGame(id || 'level-1');
+    if (id === 'build' || id.startsWith('build=')) return openBuilder(id.slice(6) || null);
+    setBuilding(false);
+    try { newGame(id || 'level-1'); } catch (e) {
+      if (!isCustom(id)) throw e;
+      newGame('level-1');
+      render();
+      return showBadLink('The board in that link can’t be read.', e);
+    }
     render();
     if (guideSeen()) showIntro();
     else showGuide(0);
@@ -942,7 +1228,16 @@
     else if (act === 'opt') { closePanel(); st.view = 'opt'; render(); }
     else if (act === 'mine') { st.view = 'mine'; render(); }
     else if (act === 'results') { st.view = 'mine'; render(); showResult(); }
-    else if (act === 'copy') copyResult();
+    else if (act === 'copy') shareOrCopy(shareText());
+    else if (act === 'card') showCard();
+    else if (act === 'build') location.hash = 'build';
+    else if (act === 'build-new') { Builder.close(); clearDraft(); location.hash = 'build'; }
+    else if (act === 'remix') location.hash = 'build=' + st.levelId.slice(2);
+    else if (act === 'card-share') shareCard();
+    else if (act === 'card-save') saveCard();
+    else if (act === 'card-copy') copyText(cardData().text, $('copyNote'));
+    else if (act === 'card-back') { if (st.phase === 'result') showResult(); else showLevels(); }
+    else if (act === 'home') location.hash = 'level-1';
   });
 
   $('runBtn').addEventListener('click', () => {

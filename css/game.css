@@ -19,6 +19,7 @@
   --t0: #1d4f91;
   --t1: #b4235a;
   --t2: #7a5a00;
+  --star: light-dark(#b97a00, #ffc94d);
 }
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] { color-scheme: dark; --t0: #6fa3ec; --t1: #f06c9b; --t2: #d9b44a; }
@@ -197,6 +198,58 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: var(--soft); }
 .selbar .dumpbtn small.down { color: var(--alert); opacity: 1; }
 .selbar .done { margin-left: auto; font-weight: 600; }
 
+/* ---------- stars ---------- */
+.stars { color: var(--star); letter-spacing: 1px; white-space: nowrap; }
+.stars i { font-style: normal; color: var(--line); }
+.goal {
+  margin: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px;
+  font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.goal[hidden] { display: none; }
+.goal .stars { font-size: 22px; line-height: 1; }
+.goal.pop .stars { animation: pop .5s ease-out; }
+@keyframes pop { 40% { transform: scale(1.35); } }
+.starline { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.starline .stars { font-size: 20px; }
+.starline span:last-child { font-size: 14px; color: var(--soft); }
+.earned { display: flex; gap: 14px; align-items: center; background: var(--bg); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; }
+.earned .stars { font-size: clamp(30px, 7vw, 42px); line-height: 1; }
+.earned ul { list-style: none; margin: 0; padding: 0; font-size: 15px; }
+.levels .held { text-align: right; flex: none; }
+.levels .held .stars { font-size: 18px; }
+.nextrank { margin: 12px 0 0; font-size: 14px; color: var(--soft); }
+.cardimg { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; border-radius: 12px; background: var(--steel); margin-bottom: 14px; }
+.panel .body > .fine { margin: 12px 0 0; font-size: 14px; color: var(--soft); }
+
+/* ---------- board builder ---------- */
+.side[hidden] { display: none; }
+.builder h2 { font-size: 22px; font-weight: 800; color: var(--ink); margin: 0; }
+.builder .tally { margin: 0; font-size: 15px; }
+.builder .bname { display: grid; gap: 4px; font-size: 14px; font-weight: 600; color: var(--soft); }
+.builder input {
+  font: inherit; color: var(--ink); min-height: 44px; padding: 0 12px;
+  border-radius: 8px; border: 1px solid var(--line); background: var(--card);
+}
+.builder .grp { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.builder .grp > span { flex: 0 0 4.5em; font-size: 14px; font-weight: 600; color: var(--soft); }
+.builder .grp button {
+  min-height: 44px; padding: 0 14px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--card);
+}
+.builder .grp button[aria-pressed=true] { background: var(--steel); color: #fff; border-color: var(--steel); }
+.builder .brush { display: grid; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; }
+.builder .brush.editing { border: 2px solid var(--alert); }
+.builder .brush p { margin: 0; font-weight: 800; }
+.builder .brush .grp button { background: var(--bg); }
+.builder .brush .grp button[aria-pressed=true] { background: var(--steel); }
+.builder .bcheck { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.builder .btns { margin-top: 0; }
+.builder .btns button:disabled { opacity: .45; cursor: default; }
+.builder .fine { margin: 0; font-size: 14px; color: var(--soft); }
+body.building #map { cursor: crosshair; }
+body.building #map .bpin { cursor: pointer; }
+
 .run {
   min-height: 52px; border: 0; border-radius: 12px;
   background: var(--alert); color: #fff; font-size: 18px; font-weight: 800;
@@ -307,6 +360,9 @@ body.dragging .lane { border-style: dashed; }
   .stats b { font-size: 18px; }
   .play { gap: 10px; padding-block: 10px; }
   #map { max-height: 26vh; }
+  body.building #map { max-height: 42vh; }
+  .builder .grp > span { flex: 1 1 100%; }
+  .builder .grp button { flex: 1 1 auto; padding: 0 10px; font-size: 14px; }
   .side { gap: 10px; }
   /* one row of calls: swipe sideways to browse, pull down to drag */
   .queue { display: flex; overflow-x: auto; padding: 4px; margin: -4px; }

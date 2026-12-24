@@ -173,6 +173,7 @@
 
   function makeScenario(level, seedOverride) {
     if (!level) throw new Error('makeScenario needs a level');
+    if (level.custom) return makeCustomScenario(level);
     const seed = seedOverride != null ? seedOverride : level.seed;
     const rng = mulberry32(seed);
     const keepOut = [FACILITIES.yard].concat(FACILITIES.dumps);
@@ -225,6 +226,101 @@
       yard: FACILITIES.yard,
       dumps: FACILITIES.dumps,
     };
+  }
+
+  // ---------- boards players build ----------
+
+  /*
+   * A custom board travels inside a link, so it is written as short text:
+   *   1~<trucks>~<jobs>~<name>
+   * Each job is seven characters: kind (D, P, E, R, or L for a long swap),
+   * can size (2, 3, 4 for 20, 30, 40 yards), window (a, p, or x for any time),
+   * then x and y in tenths of a mile as two base-36 digits each.
+   * The text comes from a stranger's link: decodeBoard checks every part.
+   */
+  const BOARD_LIMITS = { trucks: 3, jobs: 24, name: 40 };
+  const BOARD_SIZES = [20, 30, 40];
+  const BOARD_EDGE = 1; // miles a job must keep from the map's edge
+
+  function cleanName(name) {
+    return String(name == null ? '' : name).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, BOARD_LIMITS.name);
+  }
+
+  function checkBoard(board) {
+    if (!Number.isInteger(board.trucks) || board.trucks < 1 || board.trucks > BOARD_LIMITS.trucks) {
+      throw new Error('A board needs 1 to ' + BOARD_LIMITS.trucks + ' trucks, got ' + board.trucks);
+    }
+    if (!board.jobs.length || board.jobs.length > BOARD_LIMITS.jobs) {
+      throw new Error('A board needs 1 to ' + BOARD_LIMITS.jobs + ' jobs, got ' + board.jobs.length);
+    }
+    board.jobs.forEach((j, i) => {
+      const where = 'Job ' + (i + 1);
+      if (!TYPE_NAMES[j.type]) throw new Error(where + ' has an unknown kind: ' + j.type);
+      if (!BOARD_SIZES.includes(j.size)) throw new Error(where + ' has a can size that does not exist: ' + j.size);
+      if (j.win != null && j.win !== 'AM' && j.win !== 'PM') throw new Error(where + ' has an unknown time window: ' + j.win);
+      if (j.long && j.type !== 'E') throw new Error(where + ' is marked long but only a swap can be a long swap');
+      const inside = j.x >= BOARD_EDGE && j.x <= MAP.w - BOARD_EDGE && j.y >= BOARD_EDGE && j.y <= MAP.h - BOARD_EDGE;
+      if (!inside) throw new Error(where + ' is off the map at ' + j.x + ', ' + j.y);
+    });
+  }
+
+  function encodeBoard(board) {
+    checkBoard(board);
+    const two = (miles) => Math.round(miles * 10).toString(36).padStart(2, '0');
+    const jobs = board.jobs.map((j) => (j.long ? 'L' : j.type) + j.size / 10 + (j.win ? j.win[0].toLowerCase() : 'x') + two(j.x) + two(j.y)).join('');
+    return ['1', board.trucks, jobs, encodeURIComponent(cleanName(board.name))].join('~');
+  }
+
+  function decodeBoard(code) {
+    const parts = String(code).split('~');
+    if (parts[0] !== '1') throw new Error('This board link is from a version of the game this one cannot read (version "' + parts[0] + '")');
+    if (parts.length < 4) throw new Error('This board link is cut short: it has ' + parts.length + ' of its 4 parts');
+    const tokens = parts[2].match(/.{1,7}/g) || [];
+    const jobs = tokens.map((tok, i) => {
+      const m = /^([DPERL])([234])([apx])([0-9a-z]{2})([0-9a-z]{2})$/.exec(tok);
+      if (!m) throw new Error('Job ' + (i + 1) + ' in this board link cannot be read: "' + tok + '"');
+      return {
+        type: m[1] === 'L' ? 'E' : m[1],
+        long: m[1] === 'L',
+        size: Number(m[2]) * 10,
+        win: m[3] === 'a' ? 'AM' : m[3] === 'p' ? 'PM' : null,
+        x: parseInt(m[4], 36) / 10,
+        y: parseInt(m[5], 36) / 10,
+      };
+    });
+    let name;
+    try { name = decodeURIComponent(parts.slice(3).join('~')); } catch (e) {
+      throw new Error('The name in this board link cannot be read (' + e.message + ')');
+    }
+    const board = { name: cleanName(name), trucks: Number(parts[1]), jobs };
+    checkBoard(board);
+    return board;
+  }
+
+  // A custom board as a level and a scenario, so it plays like any other.
+  function customLevel(board) {
+    const code = encodeBoard(board);
+    return {
+      id: 'b=' + code, number: 0, custom: true, board,
+      name: cleanName(board.name) || 'Custom board',
+      lesson: 'A board built by a dispatcher, not by us. Same rules, same optimizer to beat.',
+      trucks: board.trucks, jobs: board.jobs.length, gap: 4, hold: 45,
+      seed: hashString(code),
+    };
+  }
+
+  function makeCustomScenario(level) {
+    const jobs = level.board.jobs.map((j, i) => ({
+      id: 'J' + (i + 1),
+      type: j.type, size: j.size, long: !!j.long, x: j.x, y: j.y,
+      win: j.win === 'AM' ? { label: 'AM', from: RULES.shiftStart, to: 12 * 60 }
+        : j.win === 'PM' ? { label: 'PM', from: 12 * 60, to: RULES.shiftEnd } : null,
+      label: LABELS[(level.seed + i * 7) % LABELS.length],
+      arriveAt: 1 + i * level.gap,
+    }));
+    const jobById = {};
+    for (const j of jobs) jobById[j.id] = j;
+    return { levelId: level.id, seed: level.seed, trucks: level.trucks, hold: level.hold, jobs, jobById, yard: FACILITIES.yard, dumps: FACILITIES.dumps };
   }
 
   function dailySeed(date) {
@@ -632,6 +728,7 @@
     RULES, MAP, FACILITIES, LEVELS, DAILY, TYPE_NAMES, TYPE_HELP, LONG_SWAP_HELP, areaName,
     mulberry32, hashString, roadMiles, driveMin, clock, money,
     nearestDump, dumpById, makeScenario, dailySeed,
+    BOARD_LIMITS, BOARD_SIZES, BOARD_EDGE, encodeBoard, decodeBoard, customLevel,
     simulateTruck, scorePlan, optimize, explain, grade,
   };
 });
