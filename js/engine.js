@@ -91,13 +91,29 @@
       trucks: 2, jobs: 12, sizes: [20, 30], mix: { D: 0.25, P: 0.15, E: 0.6 },
       windows: 0, eastBias: 0, nearDump: 0.7, longSwaps: 0.8, gap: 6, hold: 75,
     },
+    {
+      id: 'level-5', number: 5, name: 'Curveballs', seed: 5505,
+      lesson: 'No plan survives the day. A site gets blocked, the County line backs up, a customer calls for same-day service. ' +
+        'The day stops each time: fix the board, then send the trucks back out. Work already under way cannot be moved.',
+      trucks: 3, jobs: 14, sizes: [20, 30], mix: { D: 0.4, P: 0.35, E: 0.25 },
+      windows: 0.2, eastBias: 0.3, gap: 6, hold: 60,
+      events: ['blocked', 'line', 'call'], eventCount: 3,
+    },
   ];
 
   const DAILY = {
     id: 'daily', number: 0, name: 'Daily board',
-    lesson: 'Everything at once: chains, dumps and time windows. Same board for everyone today.',
+    lesson: 'Everything at once: chains, dumps, time windows and two curveballs mid-day. Same board for everyone today.',
     trucks: 3, jobs: 16, sizes: [20, 30, 40], mix: { D: 0.4, P: 0.3, E: 0.24, R: 0.06 },
     windows: 0.35, eastBias: 0.25, longSwaps: 0.4, gap: 4, hold: 28,
+    events: ['blocked', 'line', 'call'], eventCount: 2,
+  };
+
+  // What can go wrong mid-day. Minutes are clock time; a draw lands on a five-minute mark.
+  const EVENTS = {
+    blocked: { from: 7 * 60 + 15, span: 60, holdMin: 180 }, // a car in front of the can: no service until it moves
+    line: { from: 9 * 60 + 30, span: 150, dump: 'C', wait: 60 }, // the dump backs up for the rest of the day
+    call: { from: 10 * 60, span: 200 }, // a customer wants it today
   };
 
   // ---------- helpers ----------
@@ -178,7 +194,7 @@
     const rng = mulberry32(seed);
     const keepOut = [FACILITIES.yard].concat(FACILITIES.dumps);
     const jobs = [];
-    for (let i = 0; i < level.jobs; i++) {
+    function makeJob(i) {
       let x, y, tries = 0;
       do {
         x = 1 + rng() * (MAP.w - 2);
@@ -204,7 +220,7 @@
       }
       // drawn only on levels that deal long swaps, so the older levels keep their boards
       const long = !!(level.longSwaps && type === 'E' && rng() < level.longSwaps);
-      jobs.push({
+      return {
         id: 'J' + (i + 1),
         type, size, long,
         x: Math.round(x * 10) / 10,
@@ -212,8 +228,32 @@
         win,
         label: LABELS[Math.floor(rng() * LABELS.length)],
         arriveAt: 1 + i * level.gap,
-      });
+      };
     }
+    for (let i = 0; i < level.jobs; i++) jobs.push(makeJob(i));
+    // drawn after the jobs, so boards without events keep the jobs they always had
+    const events = [];
+    const pool = (level.events || []).slice();
+    const taken = new Set();
+    for (let n = 0; n < (level.eventCount || 0) && pool.length; n++) {
+      const kind = pool.splice(Math.floor(rng() * pool.length), 1)[0];
+      const def = EVENTS[kind];
+      if (!def) throw new Error('Level ' + level.id + ' asks for an event the game does not have: ' + kind);
+      let at = def.from + Math.floor(rng() * (def.span / 5)) * 5;
+      while (taken.has(at)) at += 5;
+      taken.add(at);
+      if (kind === 'call') {
+        const job = makeJob(level.jobs + events.filter((e) => e.kind === 'call').length);
+        events.push({ kind, at, job: Object.assign(job, { win: null, release: at, sameDay: true }) });
+      } else if (kind === 'line') {
+        events.push({ kind, at, dump: def.dump, wait: def.wait });
+      } else {
+        // a full can someone parked in front of; a job with a promised window is left alone
+        const can = jobs.filter((j) => j.type !== 'D' && !j.win);
+        if (can.length) events.push({ kind, at, jobId: can[Math.floor(rng() * can.length)].id, until: at + def.holdMin });
+      }
+    }
+    events.sort((a, b) => a.at - b.at);
     const jobById = {};
     for (const j of jobs) jobById[j.id] = j;
     return {
@@ -225,7 +265,39 @@
       jobById,
       yard: FACILITIES.yard,
       dumps: FACILITIES.dumps,
+      events,
     };
+  }
+
+  /*
+   * The board as the dispatcher knows it at a clock time: the morning's board
+   * plus every event that has happened by then. Events only ever change what
+   * has not started yet, so work already done replays the same.
+   */
+  function reveal(scn, time) {
+    const morning = scn.morning || scn;
+    let jobs = morning.jobs.slice();
+    let dumps = morning.dumps;
+    for (const ev of morning.events || []) {
+      if (ev.at > time) continue;
+      if (ev.kind === 'call') jobs.push(ev.job);
+      else if (ev.kind === 'line') dumps = dumps.map((d) => (d.id === ev.dump ? Object.assign({}, d, { lineFrom: ev.at, lineWait: ev.wait }) : d));
+      else if (ev.kind === 'blocked') jobs = jobs.map((j) => (j.id === ev.jobId ? Object.assign({}, j, { blockedAt: ev.at, notBefore: ev.until }) : j));
+      else throw new Error('Unknown event on the board: ' + ev.kind);
+    }
+    const jobById = {};
+    for (const j of jobs) jobById[j.id] = j;
+    return Object.assign({}, morning, { jobs, jobById, dumps, morning, now: time });
+  }
+
+  // The first event after a clock time, or null when the rest of the day is quiet.
+  function nextEvent(scn, time) {
+    return ((scn.morning || scn).events || []).find((ev) => ev.at > time) || null;
+  }
+
+  // Minutes in line at a dump for a truck pulling in at a clock time.
+  function dumpWait(d, time) {
+    return d.lineFrom != null && time >= d.lineFrom ? d.lineWait : d.wait;
   }
 
   // ---------- boards players build ----------
@@ -320,7 +392,7 @@
     }));
     const jobById = {};
     for (const j of jobs) jobById[j.id] = j;
-    return { levelId: level.id, seed: level.seed, trucks: level.trucks, hold: level.hold, jobs, jobById, yard: FACILITIES.yard, dumps: FACILITIES.dumps };
+    return { levelId: level.id, seed: level.seed, trucks: level.trucks, hold: level.hold, jobs, jobById, yard: FACILITIES.yard, dumps: FACILITIES.dumps, events: [] };
   }
 
   function dailySeed(date) {
@@ -388,7 +460,7 @@
       else if (next && (nextHow === 'D' || nextHow === 'E') && next.size === job.size) target = next;
       let best = null, bestCost = Infinity;
       for (const d of scn.dumps) {
-        const min = driveMin(loc, d, rules) + d.wait + rules.dumpMin + driveMin(d, target, rules);
+        const min = driveMin(loc, d, rules) + dumpWait(d, t + driveMin(loc, d, rules)) + rules.dumpMin + driveMin(d, target, rules);
         const miles = roadMiles(loc, d, rules) + roadMiles(d, target, rules);
         const cost = d.fee + miles * rules.costPerMile + min * 0.5; // time is capacity: break near-ties toward the quicker dump
         if (cost < bestCost) { bestCost = cost; best = d; }
@@ -396,9 +468,18 @@
       return best;
     }
 
+    const siteDump = (id) => {
+      const d = scn.dumps.find((x) => x.id === id);
+      if (!d) throw new Error('Unknown dump site: ' + id);
+      return d;
+    };
+
     for (let i = 0; i < items.length; i++) {
       const how = runAs(items[i]);
       const job = scn.jobById[items[i].jobId];
+      // a same-day call cannot be worked before the customer has called
+      if (job.release != null && t < job.release) stop('wait', loc, job.release - t, { jobId: job.id });
+      const begin = t;
       const needsEmpty = how === 'D' || how === 'E';
       let chained = false;
       if (needsEmpty) {
@@ -409,21 +490,23 @@
       }
       if (chained) chains++;
       drive(job, needsEmpty);
-      if (job.win && t < job.win.from) stop('wait', job, job.win.from - t, { jobId: job.id });
+      // a blocked site holds up only a truck sent after the block was known
+      const open = Math.max(job.win ? job.win.from : -Infinity, job.notBefore != null && begin >= job.blockedAt ? job.notBefore : -Infinity);
+      if (t < open) stop('wait', job, open - t, { jobId: job.id });
       const arrive = t;
       const isLate = !!(job.win && arrive > job.win.to);
       if (isLate) late.push(job.id);
       const siteMin = rules.siteMin[how] + (how === 'E' && job.long ? rules.longSwapMin : 0);
-      stop('job', job, siteMin, { jobId: job.id, arrive, late: isLate, chained, dr: how === 'R' && job.type === 'E' });
+      stop('job', job, siteMin, { jobId: job.id, begin, arrive, late: isLate, chained, dr: how === 'R' && job.type === 'E' });
       revenue += rules.revenue[job.type];
       fromDump = false;
       if (job.type === 'D') { can = null; continue; }
 
       const nextItem = items[i + 1];
       const next = nextItem ? scn.jobById[nextItem.jobId] : null;
-      const d = items[i].dump ? dumpById(items[i].dump) : chooseDump(job, how, next, nextItem && runAs(nextItem));
+      const d = items[i].dump ? siteDump(items[i].dump) : chooseDump(job, how, next, nextItem && runAs(nextItem));
       drive(d, true);
-      stop('dump', d, d.wait + rules.dumpMin, { dump: d.id, jobId: job.id });
+      stop('dump', d, dumpWait(d, t) + rules.dumpMin, { dump: d.id, jobId: job.id });
       fees += d.fee;
       if (how === 'R') {
         drive(job, true);
@@ -450,6 +533,15 @@
       revenue, truckCost, lateCost,
       profit: revenue - truckCost - fees - lateCost,
     };
+  }
+
+  /*
+   * How many of a truck's jobs, from the front, are already under way at a
+   * clock time. Those are committed: a re-plan can only change what follows.
+   */
+  function lockedCount(scn, items, time, rules) {
+    if (time <= (rules || RULES).shiftStart) return 0;
+    return simulateTruck(scn, items, rules).stops.filter((s) => s.kind === 'job' && s.begin < time).length;
   }
 
   /*
@@ -505,6 +597,12 @@
     const restarts = opts.restarts || 24;
     const rng = mulberry32(opts.seed != null ? opts.seed : scn.seed ^ 0x5bd1e995);
     const truckProfit = (r) => simulateTruck(scn, r, rules).profit;
+    // re-planning mid-day: opts.start is the standing plan, opts.locked how many jobs per truck are under way
+    const start = opts.start || null;
+    const locked = opts.locked || [];
+    const lockedIds = new Set();
+    if (start) start.forEach((r, ti) => r.slice(0, locked[ti] || 0).forEach((it) => lockedIds.add(it.jobId)));
+    const free = scn.jobs.filter((j) => !lockedIds.has(j.id));
 
     function bestInsertion(routes, profits, jobId) {
       // a swap can go in either way: as a swap or as a dump and return
@@ -512,7 +610,7 @@
       let best = null;
       for (let ti = 0; ti < routes.length; ti++) {
         const r = routes[ti];
-        for (let pos = 0; pos <= r.length; pos++) {
+        for (let pos = locked[ti] || 0; pos <= r.length; pos++) {
           for (const item of ways) {
             const cand = r.slice(0, pos).concat([item], r.slice(pos));
             const delta = truckProfit(cand) - profits[ti];
@@ -530,7 +628,7 @@
       while (improved && guard++ < 40) {
         improved = false;
         // move each job (or a missed one) to its best spot
-        for (const job of scn.jobs) {
+        for (const job of free) {
           let ti = -1, pos = -1;
           routes.forEach((r, i) => { const p = r.findIndex((it) => it.jobId === job.id); if (p >= 0) { ti = i; pos = p; } });
           const currentValue = ti >= 0 ? profits[ti] : 0;
@@ -566,7 +664,7 @@
         // try swaps as dump and returns, and back. A truck holding an empty cannot take a full can,
         // so one swap in a chain rarely flips alone: also try every swap on the truck, and every long one.
         for (let ti = 0; ti < routes.length; ti++) {
-          const swaps = routes[ti].map((it, k) => k).filter((k) => scn.jobById[routes[ti][k].jobId].type === 'E');
+          const swaps = routes[ti].map((it, k) => k).filter((k) => k >= (locked[ti] || 0) && scn.jobById[routes[ti][k].jobId].type === 'E');
           const groups = swaps.map((k) => [k]).concat([swaps, swaps.filter((k) => scn.jobById[routes[ti][k].jobId].long)]);
           for (const g of groups) {
             if (!g.length) continue;
@@ -579,7 +677,7 @@
         }
         // try each dump choice explicitly
         for (let ti = 0; ti < routes.length; ti++) {
-          for (let k = 0; k < routes[ti].length; k++) {
+          for (let k = locked[ti] || 0; k < routes[ti].length; k++) {
             if (scn.jobById[routes[ti][k].jobId].type === 'D') continue;
             for (const choice of [null].concat(scn.dumps.map((d) => d.id))) {
               if (choice === routes[ti][k].dump) continue;
@@ -596,12 +694,19 @@
 
     let best = null, bestProfit = -Infinity;
     for (let r = 0; r < restarts; r++) {
-      const order = scn.jobs.map((j) => j.id);
+      let order = free.map((j) => j.id);
       for (let i = order.length - 1; i > 0; i--) {
         const k = Math.floor(rng() * (i + 1));
         [order[i], order[k]] = [order[k], order[i]];
       }
-      const routes = Array.from({ length: scn.trucks }, () => []);
+      let routes = Array.from({ length: scn.trucks }, () => []);
+      if (start) {
+        // the first try keeps the standing plan and only adds what is new; the rest rebuild all that is not under way
+        routes = cloneRoutes(r === 0 ? start : start.map((x, ti) => x.slice(0, locked[ti] || 0)));
+        const placed = new Set();
+        routes.forEach((x) => x.forEach((it) => placed.add(it.jobId)));
+        order = order.filter((id) => !placed.has(id));
+      }
       const profits = routes.map(truckProfit);
       for (const id of order) {
         const ins = bestInsertion(routes, profits, id);
@@ -621,6 +726,95 @@
       });
     });
     return { routes: fixed };
+  }
+
+  /*
+   * The optimizer's whole day, played the way the player plays it: a morning
+   * plan made without knowing what will go wrong, then a re-plan at each event
+   * with the work under way left alone. stages[k].routes is its board from
+   * stages[k].at on; routes is where it ended up.
+   */
+  function optimizeDay(scn, opts) {
+    opts = opts || {};
+    const rules = opts.rules || RULES;
+    const morning = scn.morning || scn;
+    let routes = optimize(morning, opts).routes;
+    const stages = [{ at: rules.shiftStart, routes }];
+    for (const ev of morning.events || []) {
+      const now = reveal(morning, ev.at);
+      const locked = routes.map((r) => lockedCount(now, r, ev.at, rules));
+      routes = optimize(now, Object.assign({}, opts, { start: routes, locked, restarts: opts.replanRestarts || 8 })).routes;
+      stages.push({ at: ev.at, routes });
+    }
+    return { stages, routes };
+  }
+
+  // ---------- one move at a time ----------
+
+  function applyMove(routes, move) {
+    const out = cloneRoutes(routes);
+    if (move.kind === 'dump') out[move.ti][move.pos].dump = move.dump;
+    else if (move.kind === 'run') { if (move.dr) out[move.ti][move.pos].dr = true; else delete out[move.ti][move.pos].dr; }
+    else if (move.kind === 'place') out[move.to.ti].splice(move.to.pos, 0, move.item);
+    else if (move.kind === 'move') {
+      const item = out[move.from.ti].splice(move.from.pos, 1)[0];
+      // to.pos counts the truck's stops as they stood before the job was lifted
+      const pos = move.to.ti === move.from.ti && move.to.pos > move.from.pos ? move.to.pos - 1 : move.to.pos;
+      out[move.to.ti].splice(pos, 0, item);
+    } else throw new Error('Unknown kind of move: ' + move.kind);
+    return out;
+  }
+
+  /*
+   * The single change to a board that adds the most profit, or null when no
+   * one change adds more than a dollar. It tries moving each job to every
+   * other spot, putting each waiting job on a truck, the other dump, and a
+   * swap run the other way. opts.waiting lists job ids not on a truck;
+   * opts.locked is how many jobs per truck are under way and cannot change.
+   */
+  function bestMove(scn, routes, opts) {
+    opts = opts || {};
+    const rules = opts.rules || RULES;
+    const locked = opts.locked || [];
+    const lock = (ti) => locked[ti] || 0;
+    const profit = (r) => simulateTruck(scn, r, rules).profit;
+    const now = routes.map(profit);
+    let best = null;
+    const consider = (move, gain) => { if (gain > 1 && (!best || gain > best.gain)) best = Object.assign(move, { gain }); };
+    const insertions = (item, skipTi, visit) => {
+      routes.forEach((r, ti) => {
+        if (ti === skipTi) return;
+        for (let pos = lock(ti); pos <= r.length; pos++) visit(ti, pos, profit(r.slice(0, pos).concat([item], r.slice(pos))) - now[ti]);
+      });
+    };
+    routes.forEach((r, ti) => r.forEach((it, pos) => {
+      if (pos < lock(ti)) return;
+      const job = scn.jobById[it.jobId];
+      const withItem = (change) => profit(r.map((x, k) => (k === pos ? change(Object.assign({}, x)) : x))) - now[ti];
+      if (job.type !== 'D') {
+        for (const d of scn.dumps) {
+          if (d.id !== it.dump) consider({ kind: 'dump', jobId: job.id, ti, pos, dump: d.id }, withItem((x) => { x.dump = d.id; return x; }));
+        }
+      }
+      if (job.type === 'E') {
+        consider({ kind: 'run', jobId: job.id, ti, pos, dr: !it.dr }, withItem((x) => { if (it.dr) delete x.dr; else x.dr = true; return x; }));
+      }
+      const without = r.filter((_, k) => k !== pos);
+      const lifted = profit(without) - now[ti];
+      for (let p = lock(ti); p <= without.length; p++) {
+        if (p === pos) continue; // where it already is
+        const gain = profit(without.slice(0, p).concat([it], without.slice(p))) - now[ti];
+        consider({ kind: 'move', jobId: job.id, from: { ti, pos }, to: { ti, pos: p > pos ? p + 1 : p } }, gain);
+      }
+      insertions(it, ti, (t2, p, gain) => consider({ kind: 'move', jobId: job.id, from: { ti, pos }, to: { ti: t2, pos: p } }, lifted + gain));
+    }));
+    for (const id of opts.waiting || []) {
+      const job = scn.jobById[id];
+      if (!job) throw new Error('Unknown waiting job: ' + id);
+      const item = { jobId: id, dump: job.type === 'D' ? null : nearestDump(job, rules) };
+      insertions(item, -1, (ti, pos, gain) => consider({ kind: 'place', jobId: id, item, to: { ti, pos } }, gain));
+    }
+    return best;
   }
 
   // ---------- coaching ----------
@@ -729,6 +923,7 @@
     mulberry32, hashString, roadMiles, driveMin, clock, money,
     nearestDump, dumpById, makeScenario, dailySeed,
     BOARD_LIMITS, BOARD_SIZES, BOARD_EDGE, encodeBoard, decodeBoard, customLevel,
-    simulateTruck, scorePlan, optimize, explain, grade,
+    EVENTS, reveal, nextEvent, dumpWait, lockedCount,
+    simulateTruck, scorePlan, optimize, optimizeDay, applyMove, bestMove, explain, grade,
   };
 });
