@@ -19,6 +19,7 @@
   --t0: #1d4f91;
   --t1: #b4235a;
   --t2: #7a5a00;
+  --star: light-dark(#b97a00, #ffc94d);
 }
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] { color-scheme: dark; --t0: #6fa3ec; --t1: #f06c9b; --t2: #d9b44a; }
@@ -196,6 +197,30 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: var(--soft); }
 .selbar .dumpbtn small.up { color: var(--E); opacity: 1; }
 .selbar .dumpbtn small.down { color: var(--alert); opacity: 1; }
 .selbar .done { margin-left: auto; font-weight: 600; }
+
+/* ---------- stars ---------- */
+.stars { color: var(--star); letter-spacing: 1px; white-space: nowrap; }
+.stars i { font-style: normal; color: var(--line); }
+.goal {
+  margin: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px;
+  font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.goal[hidden] { display: none; }
+.goal .stars { font-size: 22px; line-height: 1; }
+.goal.pop .stars { animation: pop .5s ease-out; }
+@keyframes pop { 40% { transform: scale(1.35); } }
+.starline { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.starline .stars { font-size: 20px; }
+.starline span:last-child { font-size: 14px; color: var(--soft); }
+.earned { display: flex; gap: 14px; align-items: center; background: var(--bg); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; }
+.earned .stars { font-size: clamp(30px, 7vw, 42px); line-height: 1; }
+.earned ul { list-style: none; margin: 0; padding: 0; font-size: 15px; }
+.levels .held { text-align: right; flex: none; }
+.levels .held .stars { font-size: 18px; }
+.nextrank { margin: 12px 0 0; font-size: 14px; color: var(--soft); }
+.cardimg { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; border-radius: 12px; background: var(--steel); margin-bottom: 14px; }
+.panel .body > .fine { margin: 12px 0 0; font-size: 14px; color: var(--soft); }
 
 .run {
   min-height: 52px; border: 0; border-radius: 12px;
