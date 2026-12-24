@@ -62,9 +62,10 @@
 
   /*
    * Add one finished day to the record and return the new record.
-   * run: { boardId, daily, day, pct, profit, jobs, chains }
+   * run: { boardId, daily, custom, day, pct, profit, jobs, chains }
    * A level keeps its best day. The daily board keeps today's best and a streak
-   * of calendar days in a row it was played.
+   * of calendar days in a row it was played. A board a player built counts
+   * toward the totals only: anyone can build an easy one, so it earns no rank.
    */
   function record(progress, run) {
     for (const k of ['pct', 'profit', 'jobs', 'chains']) {
@@ -74,6 +75,7 @@
     p.totals.days += 1;
     p.totals.jobs += run.jobs;
     p.totals.chains += run.chains;
+    if (run.custom) return p;
     if (run.daily) {
       if (!Number.isInteger(run.day)) throw new Error('A daily board needs its day number, got ' + run.day);
       const d = p.daily;

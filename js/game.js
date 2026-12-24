@@ -7,6 +7,7 @@
   const E = window.DispatchEngine;
   const P = window.DispatchProgress;
   const Card = window.DispatchCard;
+  const Builder = window.DispatchBuilder;
   const S = 10; // svg units per mile
   const T0 = E.RULES.shiftStart;
   const SPAN = 11 * 60; // lanes show 7am to 6pm
@@ -36,8 +37,11 @@
 
   // ---------- state ----------
 
+  const isCustom = (id) => id.startsWith('b=');
+
   function levelFor(id) {
     if (id === 'daily') return Object.assign({}, E.DAILY, { seed: E.dailySeed() });
+    if (isCustom(id)) return E.customLevel(E.decodeBoard(id.slice(2))); // throws if the link is damaged
     return E.LEVELS.find((l) => l.id === id) || E.LEVELS[0];
   }
 
@@ -249,7 +253,7 @@
     const before = career();
     const prev = before.boards.find((b) => b.id === st.levelId);
     progress = P.record(progress, {
-      boardId: st.levelId, daily: st.levelId === 'daily', day: st.day,
+      boardId: st.levelId, daily: st.levelId === 'daily', custom: !!st.level.custom, day: st.day,
       pct: grade.pct, profit: mine.profit, jobs: st.scn.jobs.length - mine.missed.length, chains: mine.chains,
     });
     saveProgress();
@@ -620,6 +624,7 @@
       $('callCount').previousElementSibling.textContent = 'Calls';
       $('callCount').textContent = st.arrived + ' of ' + st.scn.jobs.length;
     }
+    $('profit').previousElementSibling.textContent = 'Projected profit';
     $('profit').textContent = E.money(score.profit);
     $('pauseBtn').disabled = st.phase !== 'plan' || st.pace !== 'live';
     $('undoBtn').disabled = st.phase !== 'plan' || !st.history.length;
@@ -657,6 +662,7 @@
   }
 
   function render() {
+    if (st.phase === 'build') return; // the builder draws the map and its own panel
     const routes = st.view === 'opt' && st.result ? st.result.opt.routes : st.routes;
     const sims = routes.map((r) => E.simulateTruck(st.scn, r));
     const score = st.view === 'opt' && st.result ? st.result.best : E.scorePlan(st.scn, { routes });
@@ -704,13 +710,14 @@
   function boardStars(id) {
     const c = career();
     if (id === 'daily') return P.stars(c.todayPct);
-    return c.boards.find((b) => b.id === id).stars;
+    const b = c.boards.find((x) => x.id === id);
+    return b ? b.stars : 0; // a custom board keeps no record
   }
 
   function showIntro() {
     const orders = st.pace === 'orders';
     openPanel(
-      '<header><p>' + (st.level.number ? 'Level ' + st.level.number : 'Today’s board') + '</p><h2 id="panelTitle">' + esc(st.level.name) + '</h2></header>' +
+      '<header><p>' + (st.level.number ? 'Level ' + st.level.number : st.level.custom ? 'Custom board' : 'Today’s board') + '</p><h2 id="panelTitle">' + esc(st.level.name) + '</h2></header>' +
       '<div class="body"><p><b>' + esc(st.level.lesson) + '</b></p>' +
       '<p class="starline">' + starsHtml(boardStars(st.levelId)) + ' <span>One star at ' + P.STAR_AT[0] + '% of the optimizer’s profit, two at ' + P.STAR_AT[1] + '%, three at ' + P.STAR_AT[2] + '%.</span></p>' +
       paceChoice() +
@@ -791,7 +798,7 @@
           (best == null ? (l.id === 'daily' ? 'new every day' : 'not played') : 'best ' + E.money(best)) + '</small></span></button></li>';
       }).join('') +
       '</ul>' + (c.nextRank ? '<p class="nextrank">' + plural(c.nextRank.stars, 'more star') + ' to ' + esc(c.nextRank.name) + '.</p>' : '') +
-      '<div class="btns"><button type="button" data-act="close">Back</button><button type="button" data-act="card">My dispatcher card</button><button type="button" data-act="guide">How to play</button></div></div>'
+      '<div class="btns"><button type="button" data-act="close">Back</button><button type="button" data-act="build">Build a board</button><button type="button" data-act="card">My dispatcher card</button><button type="button" data-act="guide">How to play</button></div></div>'
     );
   }
 
@@ -806,10 +813,10 @@
     const r = st.result;
     const url = location.href.split('#')[0] + '#' + st.levelId;
     const when = st.levelId === 'daily' ? ' · ' + new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
-    return 'Roll-off Rush · ' + levelTitle() + when + ' ' + starsText(r.stars) + '\n' +
+    return 'Roll-off Rush · ' + levelTitle() + (st.level.custom ? ' (custom board)' : '') + when + ' ' + starsText(r.stars) + '\n' +
       'I ran a ' + E.money(r.mine.profit) + ' day, ' + r.grade.pct + '% of the optimizer' + (st.pace === 'orders' ? ' (work orders)' : '') +
       ', with ' + plural(r.mine.chains, 'chain') + (st.levelId === 'daily' && r.streak > 1 ? ' · ' + r.streak + '-day streak' : '') + '.\n' +
-      'Think you can build a better board? ' + url;
+      (st.level.custom ? 'Can you beat me on this board? ' : 'Think you can build a better board? ') + url;
   }
 
   function showResult() {
@@ -838,10 +845,14 @@
         ? '<ul class="tips">' + tips.map((t) => '<li><b>' + esc(t.title) + ' · about ' + E.money(t.dollars) + '</b><small>' + esc(t.detail) + '</small></li>').join('') + '</ul>'
         : '<p>Nothing to coach: your board matched or beat the machine on every measure. Try the next one.</p>') +
       '<div class="btns">' +
-      '<button class="primary" type="button" data-act="level" data-level="' + next + '">' + (next === 'daily' ? 'Today’s board' : 'Next level') + '</button>' +
+      (st.level.custom
+        ? '<button class="primary" type="button" data-act="copy">' + (canShareText() ? 'Share my result and the board' : 'Copy my result and the link') + '</button>' +
+          '<button type="button" data-act="remix">Remix this board</button>' +
+          '<button type="button" data-act="build-new">Build my own</button>'
+        : '<button class="primary" type="button" data-act="level" data-level="' + next + '">' + (next === 'daily' ? 'Today’s board' : 'Next level') + '</button>') +
       '<button type="button" data-act="opt">See the optimizer’s board</button>' +
       '<button type="button" data-act="level" data-level="' + st.levelId + '">Play again</button>' +
-      '<button type="button" data-act="copy">' + (canShareText() ? 'Share my result' : 'Copy my result') + '</button>' +
+      (st.level.custom ? '' : '<button type="button" data-act="copy">' + (canShareText() ? 'Share my result' : 'Copy my result') + '</button>') +
       '<button type="button" data-act="card">My dispatcher card</button>' +
       '</div><p id="copyNote" class="fine"></p></div>'
     );
@@ -851,6 +862,7 @@
   function earnedNotes(r) {
     const notes = [];
     if (r.promoted) notes.push('<b>Promoted to ' + esc(r.promoted) + '.</b>');
+    if (st.level.custom) notes.push('A custom board: the stars are for bragging, not for rank.');
     if (r.newStars > 0) notes.push('<b>' + plural(r.newStars, 'new star') + '</b> on this board.');
     else if (r.prevBest != null && r.prevBest > r.grade.pct) notes.push('Your best here is still ' + r.prevBest + '%.');
     if (r.next) notes.push(E.money(r.next.dollars) + ' more would have earned ' + ['the first star', 'the second star', 'the third star'][r.next.star - 1] + '.');
@@ -969,9 +981,60 @@
 
   // ---------- flow ----------
 
+  // ---------- the board builder ----------
+
+  function clearDraft() {
+    try { localStorage.removeItem('rolloff-rush:draft'); } catch (e) { /* private mode: there was no draft */ }
+  }
+
+  function showBadLink(what, e) {
+    openPanel(
+      '<header><p>Roll-off Rush</p><h2 id="panelTitle">That link didn’t work</h2></header>' +
+      '<div class="body"><p>' + what + ' Ask whoever sent it to copy the whole link again.</p>' +
+      '<p class="fine">' + esc(e.message) + '</p>' +
+      '<div class="btns"><button class="primary" type="button" data-act="home">Play Level 1</button><button type="button" data-act="build">Build a board</button></div></div>'
+    );
+  }
+
+  function setBuilding(on) {
+    document.body.classList.toggle('building', on);
+    $('playSide').hidden = on;
+    $('builder').hidden = !on;
+    if (!on) Builder.close();
+  }
+
+  function openBuilder(code) {
+    newGame('level-1'); // a parked board behind the builder, so the page always has one
+    st.phase = 'build';
+    setBuilding(true);
+    $('levelName').textContent = 'Board builder';
+    $('callCount').previousElementSibling.textContent = 'Jobs';
+    $('profit').previousElementSibling.textContent = 'Optimizer’s day';
+    $('pauseBtn').disabled = true;
+    $('undoBtn').disabled = true;
+    const opts = {
+      code, scenery: sceneryHtml, toast,
+      onPlay: (c) => { location.hash = 'b=' + c; },
+      onLink: (c, note) => copyText(siteUrl() + '#b=' + c, note),
+      onCount: (n) => { $('callCount').textContent = n + ' of ' + E.BOARD_LIMITS.jobs; },
+      onPar: (profit) => { $('profit').textContent = profit == null ? '—' : E.money(profit); },
+    };
+    try { Builder.open(opts); } catch (e) {
+      Builder.open(Object.assign({}, opts, { code: null }));
+      showBadLink('The board in that link can’t be opened to remix.', e);
+    }
+  }
+
   function load(id) {
     closePanel();
-    newGame(id || 'level-1');
+    if (id === 'build' || id.startsWith('build=')) return openBuilder(id.slice(6) || null);
+    setBuilding(false);
+    try { newGame(id || 'level-1'); } catch (e) {
+      if (!isCustom(id)) throw e;
+      newGame('level-1');
+      render();
+      return showBadLink('The board in that link can’t be read.', e);
+    }
     render();
     if (guideSeen()) showIntro();
     else showGuide(0);
@@ -1167,10 +1230,14 @@
     else if (act === 'results') { st.view = 'mine'; render(); showResult(); }
     else if (act === 'copy') shareOrCopy(shareText());
     else if (act === 'card') showCard();
+    else if (act === 'build') location.hash = 'build';
+    else if (act === 'build-new') { Builder.close(); clearDraft(); location.hash = 'build'; }
+    else if (act === 'remix') location.hash = 'build=' + st.levelId.slice(2);
     else if (act === 'card-share') shareCard();
     else if (act === 'card-save') saveCard();
     else if (act === 'card-copy') copyText(cardData().text, $('copyNote'));
     else if (act === 'card-back') { if (st.phase === 'result') showResult(); else showLevels(); }
+    else if (act === 'home') location.hash = 'level-1';
   });
 
   $('runBtn').addEventListener('click', () => {

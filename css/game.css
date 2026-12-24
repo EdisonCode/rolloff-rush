@@ -222,6 +222,34 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: var(--soft); }
 .cardimg { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; border-radius: 12px; background: var(--steel); margin-bottom: 14px; }
 .panel .body > .fine { margin: 12px 0 0; font-size: 14px; color: var(--soft); }
 
+/* ---------- board builder ---------- */
+.side[hidden] { display: none; }
+.builder h2 { font-size: 22px; font-weight: 800; color: var(--ink); margin: 0; }
+.builder .tally { margin: 0; font-size: 15px; }
+.builder .bname { display: grid; gap: 4px; font-size: 14px; font-weight: 600; color: var(--soft); }
+.builder input {
+  font: inherit; color: var(--ink); min-height: 44px; padding: 0 12px;
+  border-radius: 8px; border: 1px solid var(--line); background: var(--card);
+}
+.builder .grp { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.builder .grp > span { flex: 0 0 4.5em; font-size: 14px; font-weight: 600; color: var(--soft); }
+.builder .grp button {
+  min-height: 44px; padding: 0 14px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--card);
+}
+.builder .grp button[aria-pressed=true] { background: var(--steel); color: #fff; border-color: var(--steel); }
+.builder .brush { display: grid; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; }
+.builder .brush.editing { border: 2px solid var(--alert); }
+.builder .brush p { margin: 0; font-weight: 800; }
+.builder .brush .grp button { background: var(--bg); }
+.builder .brush .grp button[aria-pressed=true] { background: var(--steel); }
+.builder .bcheck { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.builder .btns { margin-top: 0; }
+.builder .btns button:disabled { opacity: .45; cursor: default; }
+.builder .fine { margin: 0; font-size: 14px; color: var(--soft); }
+body.building #map { cursor: crosshair; }
+body.building #map .bpin { cursor: pointer; }
+
 .run {
   min-height: 52px; border: 0; border-radius: 12px;
   background: var(--alert); color: #fff; font-size: 18px; font-weight: 800;
@@ -332,6 +360,9 @@ body.dragging .lane { border-style: dashed; }
   .stats b { font-size: 18px; }
   .play { gap: 10px; padding-block: 10px; }
   #map { max-height: 26vh; }
+  body.building #map { max-height: 42vh; }
+  .builder .grp > span { flex: 1 1 100%; }
+  .builder .grp button { flex: 1 1 auto; padding: 0 10px; font-size: 14px; }
   .side { gap: 10px; }
   /* one row of calls: swipe sideways to browse, pull down to drag */
   .queue { display: flex; overflow-x: auto; padding: 4px; margin: -4px; }

@@ -46,7 +46,7 @@
     <p id="toast" class="toast" role="status" aria-live="polite"></p>
   </section>
 
-  <section class="side">
+  <section id="playSide" class="side">
     <div class="calls">
       <h2 id="callsTitle" aria-live="polite"></h2>
       <p id="tally" class="tally"></p>
@@ -57,6 +57,8 @@
     <p id="goal" class="goal" hidden></p>
     <button id="runBtn" class="run" type="button" disabled>Calls still coming</button>
   </section>
+
+  <section id="builder" class="side builder" aria-label="Board builder" hidden></section>
 </main>
 
 <div id="overlay" class="overlay" hidden>
@@ -72,6 +74,7 @@
 <script src="js/engine.js"></script>
 <script src="js/progress.js"></script>
 <script src="js/card.js"></script>
+<script src="js/builder.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

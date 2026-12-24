@@ -47,6 +47,7 @@ SVG, plays inside an `<img>`), for articles and posts. Redraw it with `npm run r
 | `js/engine.js` | The dispatch rules: scenario generator, truck simulation, scoring, optimizer, coaching. Pure functions, no DOM. Works in the browser and in Node. |
 | `js/game.js` | Draws the map, call queue and truck lanes; turns taps and drags into moves. |
 | `js/progress.js` | Stars, daily streak and career rank. Pure functions, no DOM, no storage. |
+| `js/builder.js` | The board builder: drop jobs on the map, pick the trucks, get a link. |
 | `js/card.js` | Draws the dispatcher card, a 1200×630 picture of a player's progress to post. |
 | `css/game.css` | All styling. Light and dark themes. |
 | `test/*.test.js` | Tests for the engine and progress rules (`npm test`, Node 18+, no installs). |
@@ -82,6 +83,19 @@ SVG, plays inside an `<img>`), for articles and posts. Redraw it with `npm run r
   board keeps a streak of days played in a row.
 - **My dispatcher card** draws that progress as an image in the player's
   browser, to share, download or post. Nothing is uploaded by the game.
+
+### Boards players build
+
+- **Build a board** (in the levels list, or `#build`) lets anyone drop up to 24
+  jobs on the map, set the trucks, and name the board. It shows what the
+  optimizer makes of it as they go.
+- The board lives in its link (`#b=1~2~P3x2n28…~Name`, seven characters a job),
+  so sharing needs no server and no account. `encodeBoard` / `decodeBoard` in
+  `js/engine.js` define the format and check every part of a link before it is
+  played.
+- A custom board plays against the same optimizer and shows stars, but earns
+  no rank: anyone can build an easy one. **Remix this board** opens someone
+  else's board in the builder.
 
 Every number lives in `RULES`, `FACILITIES` and `LEVELS` at the top of
 `js/engine.js`. Change them, run `npm test`, refresh.

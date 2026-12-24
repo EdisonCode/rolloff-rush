@@ -105,3 +105,8 @@ test('boards matched or beaten are counted', () => {
 test('the day number moves by one from one calendar day to the next', () => {
   assert.equal(P.dayNumber(new Date(2027, 0, 1, 0, 5)) - P.dayNumber(new Date(2026, 11, 31, 23, 55)), 1);
 });
+
+test('a board a player built adds to the totals but earns no stars toward rank', () => {
+  const p = played([{ boardId: 'b=1~1~D2x0a0a~', custom: true, pct: 100, jobs: 5, chains: 2 }]);
+  assert.deepEqual([P.career(p, LEVELS, 100).stars, p.totals.jobs, Object.keys(p.boards).length], [0, 5, 0]);
+});
