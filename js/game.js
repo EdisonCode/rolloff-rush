@@ -65,18 +65,37 @@
       queue: [], missed: [], holdUntil: {},
       coach: level.id === 'level-1' && loadBest('level-1') == null, // walk a new player through one call
       sel: null, history: [], result: null, view: 'mine', runClock: null,
-      day: today(), par: null, goalStars: 0,
+      day: today(), optDay: null, parCache: null, goalStars: 0,
+      now: T0, // the clock time the day has run to; jobs under way by then are locked
+      unplaced: [], reworking: false, coached: false, hint: null, runEnd: null,
     };
     drawScenery();
   }
 
   // The optimizer's day on this board: the target the stars are measured against.
+  // On a day with curveballs it is the optimizer's board at the same point in the day, re-planned as the player must.
   function par() {
-    if (!st.par) {
-      const opt = E.optimize(st.scn);
-      st.par = { opt, best: E.scorePlan(st.scn, opt) };
+    if (!st.optDay) st.optDay = E.optimizeDay(st.scn);
+    const stages = st.optDay.stages;
+    const stage = st.reworking ? stages[stages.length - 1] : stages.filter((s) => s.at <= st.now).pop();
+    if (!st.parCache || st.parCache.stage !== stage || st.parCache.scn !== st.scn) {
+      const opt = { routes: stage.routes };
+      st.parCache = { stage, scn: st.scn, opt, best: E.scorePlan(st.scn, opt) };
     }
-    return st.par;
+    return st.parCache;
+  }
+
+  const midDay = () => st.phase === 'plan' && !st.reworking && st.now > T0;
+  const hasEvents = () => ((st.scn.morning || st.scn).events || []).length > 0;
+
+  // How many jobs at the front of each truck are already under way and cannot be changed.
+  function locks() {
+    return st.routes.map((r) => E.lockedCount(st.scn, r, st.now));
+  }
+
+  function isLocked(id) {
+    const at = findOnBoard(id);
+    return !!at && at.pos < locks()[at.ti];
   }
 
   function job(id) { return st.scn.jobById[id]; }
@@ -123,7 +142,7 @@
   }
 
   function tick() {
-    if (!st || st.phase !== 'plan' || st.pace === 'orders' || document.hidden || !$('overlay').hidden) return;
+    if (!st || st.phase !== 'plan' || st.pace === 'orders' || st.reworking || document.hidden || !$('overlay').hidden) return;
     if (st.coach && st.queue.length) return; // the clock waits for a new player's first move
     st.elapsed += 0.25;
     let changed = false;
@@ -159,6 +178,8 @@
 
   function select(id, from) {
     if (st.phase !== 'plan' || st.view !== 'mine') return;
+    if (isLocked(id)) return toast('Already under way. That one can’t be changed now', 'bad');
+    st.hint = null;
     st.sel = st.sel && st.sel.jobId === id ? null : { jobId: id, from };
     render();
     if (st.sel) showLanes();
@@ -176,6 +197,8 @@
     if (!st.sel) return;
     const id = st.sel.jobId;
     if (!st.queue.includes(id) && !findOnBoard(id)) { st.sel = null; render(); return; }
+    pos = Math.max(pos, locks()[ti]); // never ahead of work that is under way
+    st.hint = null;
     pushHistory();
     let item = { jobId: id, dump: job(id).type === 'D' ? null : E.nearestDump(job(id)) };
     const at = findOnBoard(id);
@@ -205,6 +228,7 @@
     const route = st.routes[at.ti];
     if (route[at.pos].dump === dumpId) return;
     const before = E.simulateTruck(st.scn, route).profit;
+    st.hint = null;
     pushHistory();
     route[at.pos].dump = dumpId;
     const d = E.dumpById(dumpId);
@@ -220,6 +244,7 @@
     const route = st.routes[at.ti];
     if (!!route[at.pos].dr === dr) return;
     const before = E.simulateTruck(st.scn, route).profit;
+    st.hint = null;
     pushHistory();
     if (dr) route[at.pos].dr = true; else delete route[at.pos].dr;
     const delta = E.simulateTruck(st.scn, route).profit - before;
@@ -241,23 +266,69 @@
 
   // ---------- run the day ----------
 
+  // Run the clock forward to the next curveball, or to the end of the day.
   function startRun() {
+    st.sel = null;
+    st.hint = null;
+    st.phase = 'run';
+    stopTimers();
+    const ends = st.routes.map((r) => E.simulateTruck(st.scn, r).end);
+    const ev = st.reworking ? null : E.nextEvent(st.scn, st.now);
+    const from = st.now;
+    const to = ev ? ev.at : Math.max(E.RULES.shiftEnd, ...ends);
+    const ms = reduced ? 0 : Math.max(1200, (8000 * (to - from)) / SPAN);
+    const t0 = performance.now();
+    st.runEnd = () => { stopTimers(); if (ev) onEvent(ev); else settle(); };
+    const frame = (now) => {
+      const k = ms ? Math.min(1, (now - t0) / ms) : 1;
+      st.runClock = from + (to - from) * k;
+      render();
+      if (k < 1) anim = requestAnimationFrame(frame);
+      else st.runEnd();
+    };
+    anim = requestAnimationFrame(frame);
+    if ($('map').getBoundingClientRect().top < 0) scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+  }
+
+  // Something changed mid-day: stop the clock, show the board as it now stands, and let the player re-plan.
+  function onEvent(ev) {
+    st.now = ev.at;
+    st.scn = E.reveal(st.scn, ev.at);
+    st.runClock = null;
+    st.phase = 'plan';
+    st.history = []; // what the trucks have done cannot be undone
+    st.goalStars = 3; // the target moved; do not cheer for stars already held
+    if (ev.kind === 'call') {
+      st.queue.push(ev.job.id);
+      st.holdUntil[ev.job.id] = st.elapsed + st.scn.hold;
+    }
+    st.arrived = st.scn.jobs.length;
+    render();
+    startTimer();
+    showEvent(ev);
+  }
+
+  function settle() {
+    st.unplaced = st.queue.slice();
     st.missed.push(...st.queue);
     st.queue = [];
-    while (!allIn()) st.missed.push(st.scn.jobs[st.arrived++].id);
-    st.sel = null;
     const mine = E.scorePlan(st.scn, { routes: st.routes });
     const { opt, best } = par();
     const grade = E.grade(mine.profit, best.profit);
     const stars = P.stars(grade.pct);
     const before = career();
     const prev = before.boards.find((b) => b.id === st.levelId);
-    progress = P.record(progress, {
-      boardId: st.levelId, daily: st.levelId === 'daily', custom: !!st.level.custom, day: st.day,
-      pct: grade.pct, profit: mine.profit, jobs: st.scn.jobs.length - mine.missed.length, chains: mine.chains,
-    });
-    saveProgress();
+    const practice = st.coached; // a coached day teaches; it does not earn
+    if (!practice) {
+      progress = P.record(progress, {
+        boardId: st.levelId, daily: st.levelId === 'daily', custom: !!st.level.custom, day: st.day,
+        pct: grade.pct, profit: mine.profit, jobs: st.scn.jobs.length - mine.missed.length, chains: mine.chains,
+      });
+      saveProgress();
+      saveBest(mine.profit);
+    }
     const after = career();
+    const move = E.bestMove(st.scn, st.routes, { waiting: st.unplaced });
     st.result = {
       mine, opt, best, tips: E.explain(st.scn, mine, best), grade, stars,
       next: stars < 3 ? P.nextStar(mine.profit, best.profit) : null,
@@ -265,30 +336,60 @@
       promoted: after.rank !== before.rank ? after.rank : null,
       prevBest: prev && prev.played ? prev.pct : null,
       streak: after.streak,
+      practice,
+      move: move && { text: moveText(move), why: moveWhy(move), gain: move.gain },
     };
-    saveBest(mine.profit);
-    st.phase = 'run';
-    stopTimers();
-    const endT = Math.max(E.RULES.shiftEnd, ...mine.trucks.map((t) => t.end));
-    const ms = reduced ? 0 : 8000;
-    const t0 = performance.now();
-    const frame = (now) => {
-      const k = ms ? Math.min(1, (now - t0) / ms) : 1;
-      st.runClock = T0 + (endT - T0) * k;
-      render();
-      if (k < 1) anim = requestAnimationFrame(frame);
-      else finishRun();
-    };
-    anim = requestAnimationFrame(frame);
-    if ($('map').getBoundingClientRect().top < 0) scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
-  }
-
-  function finishRun() {
-    stopTimers();
     st.phase = 'result';
     st.runClock = null;
     render();
     showResult();
+  }
+
+  // Back to the board after the results, to keep improving it instead of starting over.
+  function rework(withCoach) {
+    closePanel();
+    st.queue = st.unplaced.slice();
+    st.missed = st.missed.filter((id) => !st.queue.includes(id));
+    Object.assign(st, { phase: 'plan', view: 'mine', result: null, history: [], sel: null, hint: null, reworking: true, now: T0, goalStars: 3 });
+    if (hasEvents()) st.coached = true; // this time the curveballs are known in advance
+    render();
+    if (withCoach) coach();
+  }
+
+  // ---------- the coach: one move at a time ----------
+
+  function coach() {
+    if (st.phase !== 'plan' || st.view !== 'mine' || !allIn()) return;
+    const m = E.bestMove(st.scn, st.routes, { waiting: st.queue, locked: locks() });
+    st.coached = true;
+    st.hint = m;
+    st.sel = m ? { jobId: m.jobId, from: 'coach' } : null;
+    render();
+    if (m) showLanes();
+    else toast('No single move makes this board better. What’s left takes several at once', 'good');
+  }
+
+  function moveText(m) {
+    const tag = 'the ' + letterOf(job(m.jobId)) + job(m.jobId).size;
+    if (m.kind === 'place') return 'Put ' + tag + ' on Truck ' + (m.to.ti + 1);
+    if (m.kind === 'dump') return 'Dump ' + tag + ' at ' + E.dumpById(m.dump).short + ' instead';
+    if (m.kind === 'run') return 'Run ' + tag + (m.dr ? ' as a dump & return' : ' as a swap');
+    if (m.to.ti !== m.from.ti) return 'Move ' + tag + ' from Truck ' + (m.from.ti + 1) + ' to Truck ' + (m.to.ti + 1);
+    return 'Run ' + tag + (m.to.pos < m.from.pos ? ' earlier' : ' later') + ' on Truck ' + (m.from.ti + 1);
+  }
+
+  // The reason in a dispatcher's terms, from what the move changes on the board.
+  function moveWhy(m) {
+    if (m.kind === 'place') return 'The job pays more than the truck time and miles it takes.';
+    const a = E.scorePlan(st.scn, { routes: st.routes });
+    const b = E.scorePlan(st.scn, { routes: E.applyMove(st.routes, m) });
+    const minutes = (x) => x.trucks.reduce((s, t) => s + t.workMin, 0);
+    if (b.chains > a.chains) return 'It makes a chain: the dumped can goes straight to the next job, with no yard trip.';
+    if (b.lateCount < a.lateCount) return 'It gets a truck there inside the promised window.';
+    if (a.deadMiles - b.deadMiles >= 2) return 'It saves ' + Math.round(a.deadMiles - b.deadMiles) + ' empty miles.';
+    if (a.overtimeMin - b.overtimeMin >= 5) return 'It brings a truck home ' + Math.round(a.overtimeMin - b.overtimeMin) + ' minutes sooner.';
+    if (a.fees > b.fees) return 'It saves ' + E.money(a.fees - b.fees) + ' in tip fees.';
+    return 'It saves ' + Math.max(1, Math.round(minutes(a) - minutes(b))) + ' minutes of truck time.';
   }
 
   // ---------- storage (this browser only) ----------
@@ -445,9 +546,10 @@
         '</g>';
     }).join('');
     let trucks = '';
-    if (st.runClock != null) {
+    const clockNow = st.runClock != null ? st.runClock : midDay() && st.view === 'mine' ? st.now : null;
+    if (clockNow != null) {
       trucks = sims.map((sim, ti) => {
-        const p = truckPos(sim, st.runClock);
+        const p = truckPos(sim, clockNow);
         return '<g transform="translate(' + p.x * S + ' ' + p.y * S + ')"><rect x="-6" y="-4" width="9" height="6" rx="1" fill="var(' + TRUCK[ti] + ')" stroke="#fff" stroke-width=".8"/>' +
           '<rect x="3" y="-3" width="4" height="5" rx="1" fill="var(' + TRUCK[ti] + ')" stroke="#fff" stroke-width=".8"/></g>';
       }).join('');
@@ -467,19 +569,25 @@
       if (s.kind === 'home') continue;
       h += seg(s.t0, s.t1, s.kind === 'job' ? 'work' : s.kind);
     }
-    return '<div class="bar" aria-hidden="true">' + h + '<i class="five"></i></div>';
+    const nowMark = midDay() ? '<i class="now" style="left:' + pct(st.now).toFixed(2) + '%"></i>' : '';
+    return '<div class="bar" aria-hidden="true">' + h + '<i class="five"></i>' + nowMark + '</div>';
   }
 
   function renderLanes(routes, sims, readOnly) {
     const selId = st.sel && st.sel.jobId;
     const selAt = selId && findOnBoard(selId);
+    const lock = readOnly ? routes.map(() => 0) : locks();
+    const hintTo = !readOnly && st.hint && st.hint.to;
     const lanes = routes.map((r, ti) => {
       const sim = sims[ti];
       const stops = {};
       sim.stops.filter((s) => s.kind === 'job').forEach((s) => { stops[s.jobId] = s; });
       const here = (pos) => selAt && selAt.ti === ti && (pos === selAt.pos || pos === selAt.pos + 1);
-      const slot = (pos) => (!readOnly && st.sel && !here(pos)
-        ? '<button class="slot" type="button" data-t="' + ti + '" data-p="' + pos + '" aria-label="Put it on truck ' + (ti + 1) + ' at stop ' + (pos + 1) + '" title="Move it here">+</button>'
+      const hinted = (pos) => hintTo && hintTo.ti === ti && hintTo.pos === pos;
+      const slot = (pos) => (!readOnly && st.sel && !here(pos) && pos >= lock[ti]
+        ? '<button class="slot' + (hinted(pos) ? ' hint' : '') + '" type="button" data-t="' + ti + '" data-p="' + pos + '" aria-label="' +
+          (hinted(pos) ? 'The coach’s spot: ' : '') + 'Put it on truck ' + (ti + 1) + ' at stop ' + (pos + 1) + '" title="Move it here">' +
+          (hinted(pos) ? '+' + E.money(st.hint.gain) : '+') + '</button>'
         : '');
       let chips = '';
       r.forEach((it, k) => {
@@ -489,9 +597,14 @@
         if (s.chained) chips += '<span class="link" title="Chained: no yard trip">chain</span>';
         const sub = j.type === 'D' ? (j.win ? j.win.label : 'deliver')
           : (it.dr ? 'D&R ' : '') + 'to ' + E.dumpById(it.dump || sim.stops.find((x) => x.kind === 'dump' && x.jobId === j.id).dump).short;
-        chips += '<button class="chip' + (s.late ? ' late' : '') + (selId === j.id ? ' sel' : '') + '" type="button" style="--c:var(--' + j.type + ')" data-chip="' + j.id + '"' +
-          ' aria-label="' + esc(nameOf(j) + ' ' + j.size + ' yard' + (it.dr ? ', run as a dump and return' : '') + ', ' + j.label + (s.late ? ', late' : '')) + '">' +
-          '<b>' + letterOf(j) + j.size + '</b><small>' + sub + (j.type !== 'D' && !readOnly ? ' ▾' : '') + (j.win && j.type !== 'D' ? ' · ' + j.win.label : '') + '</small></button>';
+        const under = k < lock[ti]; // under way: shown, but no longer the dispatcher's to change
+        const held = j.notBefore != null && s.begin >= j.blockedAt;
+        chips += '<button class="chip' + (s.late ? ' late' : '') + (selId === j.id ? ' sel' : '') + (under ? ' locked' : '') + '" type="button" style="--c:var(--' + j.type + ')" data-chip="' + j.id + '"' +
+          (under ? ' aria-disabled="true"' : '') +
+          ' aria-label="' + esc(nameOf(j) + ' ' + j.size + ' yard' + (it.dr ? ', run as a dump and return' : '') + ', ' + j.label + (s.late ? ', late' : '') +
+            (held ? ', blocked until ' + E.clock(j.notBefore) : '') + (under ? ', already under way' : '')) + '">' +
+          '<b>' + letterOf(j) + j.size + '</b><small>' + sub + (j.type !== 'D' && !readOnly && !under ? ' ▾' : '') + (j.win && j.type !== 'D' ? ' · ' + j.win.label : '') +
+          (held ? ' · after ' + E.clock(j.notBefore) : '') + '</small></button>';
       });
       chips += slot(r.length);
       if (!r.length && !st.sel) chips = '<span class="hint">No jobs yet</span>';
@@ -544,14 +657,14 @@
       return '<button class="call' + (st.sel && st.sel.jobId === id ? ' sel' : '') + '" type="button" style="--c:var(--' + j.type + ')" data-call="' + id + '">' +
         '<b>' + nameOf(j) + '</b>' +
         '<small>' + j.size + 'yd · ' + E.areaName(j) + '</small>' +
-        '<small>' + (j.win ? '<span class="win">' + j.win.label + ' only</span>' : 'Any time') + ' · ' + esc(j.label) + '</small>' +
-        (st.pace === 'live' ? '<span class="timer"><i></i></span>' : '') + '</button>';
+        '<small>' + (j.sameDay ? '<span class="win">Same day</span>' : j.win ? '<span class="win">' + j.win.label + ' only</span>' : 'Any time') + ' · ' + esc(j.label) + '</small>' +
+        (st.pace === 'live' && !st.reworking ? '<span class="timer"><i></i></span>' : '') + '</button>';
     }).join('');
     renderTimers();
   }
 
   function renderTimers() {
-    if (st.pace !== 'live') return;
+    if (st.pace !== 'live' || st.reworking) return;
     for (const el of document.querySelectorAll('.call[data-call]')) {
       const left = (st.holdUntil[el.dataset.call] - st.elapsed) / st.scn.hold;
       el.querySelector('.timer i').style.width = Math.max(0, left * 100).toFixed(1) + '%';
@@ -570,7 +683,12 @@
     if (!st.sel || st.phase !== 'plan') { bar.hidden = true; bar.innerHTML = ''; return; }
     const j = job(st.sel.jobId);
     const at = findOnBoard(j.id);
-    let h = '<p><b>' + nameOf(j) + ' ' + j.size + 'yd</b> · ' + E.areaName(j) + ' · ' + esc(j.label) + (j.win ? ' · ' + j.win.label + ' only' : '') +
+    const hint = st.hint && st.hint.jobId === j.id ? st.hint : null;
+    const coachLine = (hint ? '<p class="coachline"><b>Coach: ' + esc(moveText(hint)) + ' · +' + E.money(hint.gain) + '.</b> ' + esc(moveWhy(hint)) + ' ' +
+        (hint.to ? 'Tap the glowing spot on Truck ' + (hint.to.ti + 1) + '.' : 'Tap the glowing button.') +
+        '<br><small>Asking the coach makes this a practice day: no stars, all learning.</small></p>' : '');
+    let h = coachLine + '<p><b>' + nameOf(j) + ' ' + j.size + 'yd</b> · ' + E.areaName(j) + ' · ' + esc(j.label) + (j.win ? ' · ' + j.win.label + ' only' : '') +
+      (j.notBefore != null ? ' · <b>blocked until ' + E.clock(j.notBefore) + '</b>' : '') +
       '<br><small>' + helpOf(j) + '</small></p>';
     if (!at) {
       h += '<p>Tap a truck to add it at the end, or a + to pick its spot.</p>';
@@ -586,7 +704,8 @@
             const delta = Math.round(E.simulateTruck(st.scn, trial).profit - now);
             note = '<small class="' + (delta > 0 ? 'up' : delta < 0 ? 'down' : '') + '">' + (delta > 0 ? '+' : '') + E.money(delta) + ' for the day</small>';
           }
-          return '<button type="button" class="dumpbtn" data-act="run" data-dr="' + dr + '" aria-pressed="' + chosen + '">' + label + note + '</button>';
+          const lit = hint && hint.kind === 'run' && hint.dr === dr ? ' hint' : '';
+          return '<button type="button" class="dumpbtn' + lit + '" data-act="run" data-dr="' + dr + '" aria-pressed="' + chosen + '">' + label + note + '</button>';
         };
         h += '<div class="grp"><span>Run as</span>' + runBtn(false, j.long ? 'Long swap' : 'Swap') + runBtn(true, 'Dump & return') + '</div>';
       }
@@ -600,8 +719,9 @@
           const delta = Math.round(E.simulateTruck(st.scn, trial).profit - now);
           return '<small class="' + (delta > 0 ? 'up' : delta < 0 ? 'down' : '') + '">' + (delta > 0 ? '+' : '') + E.money(delta) + ' for the day</small>';
         };
-        h += '<div class="grp"><span>Dump at</span>' + st.scn.dumps.map((d) => '<button type="button" class="dumpbtn" data-act="dump" data-dump="' + d.id + '" aria-pressed="' + (cur === d.id) + '">' +
-          d.short + ' $' + d.fee + ' · ' + Math.round(E.roadMiles(j, d, E.RULES)) + ' mi' +
+        h += '<div class="grp"><span>Dump at</span>' + st.scn.dumps.map((d) => '<button type="button" class="dumpbtn' + (hint && hint.kind === 'dump' && hint.dump === d.id ? ' hint' : '') +
+          '" data-act="dump" data-dump="' + d.id + '" aria-pressed="' + (cur === d.id) + '">' +
+          d.short + ' $' + d.fee + ' · ' + Math.round(E.roadMiles(j, d, E.RULES)) + ' mi' + (d.lineFrom != null ? ' · ' + d.lineWait + ' min line' : '') +
           (cur === d.id ? '<small>chosen</small>' : change(d)) + '</button>').join('') + '</div>';
       }
       const others = st.routes.map((r, ti) => ti).filter((ti) => ti !== at.ti);
@@ -610,6 +730,7 @@
         '<button type="button" data-act="unassign">Off the trucks</button></div>' +
         '<p class="note">To change the order, tap a dashed + box on a truck.</p>';
     }
+    if (hint && hint.to) h = coachLine; // the spot to tap is on a truck: keep the bar short so it stays in view
     h += '<button type="button" data-act="cancel" class="done">' + (at ? 'Done' : 'Cancel') + '</button>';
     bar.hidden = false;
     bar.innerHTML = h;
@@ -617,26 +738,27 @@
 
   function renderHeader(score) {
     $('levelName').textContent = levelTitle();
-    if (st.runClock != null) {
+    if (st.runClock != null || midDay()) {
       $('callCount').previousElementSibling.textContent = 'Clock';
-      $('callCount').textContent = E.clock(st.runClock);
+      $('callCount').textContent = E.clock(st.runClock != null ? st.runClock : st.now);
     } else {
       $('callCount').previousElementSibling.textContent = 'Calls';
       $('callCount').textContent = st.arrived + ' of ' + st.scn.jobs.length;
     }
     $('profit').previousElementSibling.textContent = 'Projected profit';
     $('profit').textContent = E.money(score.profit);
-    $('pauseBtn').disabled = st.phase !== 'plan' || st.pace !== 'live';
+    $('pauseBtn').disabled = st.phase !== 'plan' || st.pace !== 'live' || st.reworking;
     $('undoBtn').disabled = st.phase !== 'plan' || !st.history.length;
     const run = $('runBtn');
     run.classList.remove('ready');
-    if (st.phase === 'run') { run.disabled = false; run.textContent = 'Skip to results'; return; }
+    if (st.phase === 'run') { run.disabled = false; run.textContent = 'Skip ahead'; return; }
     if (st.phase === 'result') { run.disabled = false; run.textContent = 'See results'; return; }
     if (st.phase !== 'plan') { run.disabled = true; run.textContent = 'Start the shift first'; return; }
     if (!allIn() && !st.queue.length) { run.disabled = false; run.textContent = 'Next call now'; return; }
     if (!allIn()) { run.disabled = true; run.textContent = 'Calls still coming'; return; }
     run.disabled = false;
-    run.textContent = st.queue.length ? 'Run the day (' + st.queue.length + ' unplaced)' : 'Run the day';
+    const go = midDay() ? 'Send the trucks back out' : st.reworking ? 'Run it again' : 'Run the day';
+    run.textContent = st.queue.length ? go + ' (' + st.queue.length + ' unplaced)' : go;
     if (!st.queue.length) run.classList.add('ready');
   }
 
@@ -650,7 +772,8 @@
     const text = !st.routes.some((r) => r.length) ? 'Three stars at ' + E.money(P.profitForStar(3, best)) + ' profit'
       : next ? E.money(next.dollars) + ' more for ' + ['the first star', 'two stars', 'three stars'][next.star - 1]
       : 'Three stars. Run it, or squeeze out more.';
-    const html = starsHtml(n) + '<span>' + text + '</span>';
+    const html = starsHtml(n) + '<span>' + text + '</span>' +
+      (allIn() ? '<button type="button" data-act="coach" title="Shows the single best move on your board. Makes this a practice day.">Coach me</button>' : '');
     if (el.innerHTML !== html) el.innerHTML = html;
     el.hidden = false;
     if (n > st.goalStars) {
@@ -777,6 +900,37 @@
     else closePanel();
   }
 
+  // What just went wrong, in a dispatcher's words, and what can be done about it.
+  function showEvent(ev) {
+    const say = (j) => nameOf(j) + ' ' + j.size + 'yd, ' + E.areaName(j) + ' (' + esc(j.label) + ')';
+    let title, body;
+    if (ev.kind === 'call') {
+      title = 'Same-day call';
+      body = '<p><b>A customer wants it today: ' + say(ev.job) + '.</b></p>' +
+        '<p>It’s in your calls. Find it a spot behind the work already under way, or let it go if it costs more than it pays.</p>';
+    } else if (ev.kind === 'line') {
+      const d = st.scn.dumps.find((x) => x.id === ev.dump);
+      title = d.short + ' is backed up';
+      body = '<p><b>The line at ' + esc(d.name) + ' is now ' + ev.wait + ' minutes, for the rest of the day.</b></p>' +
+        '<p>Loads already on their way there are stuck with it. For the rest, tap a job on a truck and see what the other dump does to the day.</p>';
+    } else {
+      const j = job(ev.jobId);
+      const at = findOnBoard(j.id);
+      const gone = at && at.pos < locks()[at.ti];
+      title = 'Blocked at the site';
+      body = '<p><b>A car is parked in front of the can: ' + say(j) + '. The driver can’t get to it before ' + E.clock(ev.until) + '.</b></p>' +
+        (gone ? '<p>Your truck was already on it before the car showed up. No harm done.</p>'
+          : at ? '<p>It’s on Truck ' + (at.ti + 1) + '. Leave it where it is and the truck sits and waits. Move it later in the day, or onto another truck.</p>'
+            : '<p>It isn’t on a truck yet. Keep the time in mind when you place it.</p>');
+    }
+    openPanel(
+      '<header><p>' + E.clock(ev.at) + ' · the day has stopped</p><h2 id="panelTitle">' + esc(title) + '</h2></header>' +
+      '<div class="body">' + body +
+      '<p class="fine">Jobs the trucks have already set off for are greyed out and can’t be changed. Fix the rest, then send the trucks back out.</p>' +
+      '<div class="btns"><button class="primary" type="button" data-act="close">Back to the board</button></div></div>'
+    );
+  }
+
   function showPause() {
     openPanel(
       '<header><p>' + esc(levelTitle()) + '</p><h2 id="panelTitle">Paused</h2></header>' +
@@ -840,6 +994,8 @@
       cmpRow('Late arrivals', r.mine.lateCount, r.best.lateCount, n) +
       cmpRow('Missed calls', r.mine.missed.length, r.best.missed.length, n) +
       '</div>' +
+      (r.move ? '<div class="onemove"><span>The one move worth most</span><b>' + esc(r.move.text) + ' · +' + E.money(r.move.gain) + '</b>' +
+        '<small>' + esc(r.move.why) + '</small><button type="button" data-act="rework-coach">Show me on my board</button></div>' : '') +
       '<h2 style="color:var(--soft);font-size:15px">Where the money went</h2>' +
       (tips.length
         ? '<ul class="tips">' + tips.map((t) => '<li><b>' + esc(t.title) + ' · about ' + E.money(t.dollars) + '</b><small>' + esc(t.detail) + '</small></li>').join('') + '</ul>'
@@ -850,6 +1006,7 @@
           '<button type="button" data-act="remix">Remix this board</button>' +
           '<button type="button" data-act="build-new">Build my own</button>'
         : '<button class="primary" type="button" data-act="level" data-level="' + next + '">' + (next === 'daily' ? 'Today’s board' : 'Next level') + '</button>') +
+      '<button type="button" data-act="rework">Keep working this board</button>' +
       '<button type="button" data-act="opt">See the optimizer’s board</button>' +
       '<button type="button" data-act="level" data-level="' + st.levelId + '">Play again</button>' +
       (st.level.custom ? '' : '<button type="button" data-act="copy">' + (canShareText() ? 'Share my result' : 'Copy my result') + '</button>') +
@@ -861,6 +1018,10 @@
   // What this day did for the player's progress, most exciting first.
   function earnedNotes(r) {
     const notes = [];
+    if (r.practice) {
+      return ['<b>A practice day.</b> ' + (hasEvents() && st.reworking ? 'You knew the curveballs this time' : 'You had the coach') +
+        ', so the stars don’t count. Play it again on your own to earn them.'];
+    }
     if (r.promoted) notes.push('<b>Promoted to ' + esc(r.promoted) + '.</b>');
     if (st.level.custom) notes.push('A custom board: the stars are for bragging, not for rank.');
     if (r.newStars > 0) notes.push('<b>' + plural(r.newStars, 'new star') + '</b> on this board.');
@@ -1126,7 +1287,7 @@
       if (chips[pos]) box.insertBefore(mark, chips[pos].previousElementSibling && chips[pos].previousElementSibling.classList.contains('link') ? chips[pos].previousElementSibling : chips[pos]);
       else box.appendChild(mark);
       lane.classList.add('over');
-      drag.target = { ti: Number(lane.dataset.ti), pos };
+      drag.target = { ti: Number(lane.dataset.ti), pos: Math.max(pos, locks()[Number(lane.dataset.ti)]) };
     } else if (under && under.closest('.calls') && findOnBoard(drag.id)) {
       under.closest('.calls').classList.add('over');
       drag.target = { unassign: true };
@@ -1152,6 +1313,7 @@
     if (!el) return;
     const id = el.dataset.call || el.dataset.chip || el.dataset.job;
     if (!st.queue.includes(id) && !findOnBoard(id)) return;
+    if (isLocked(id)) return; // under way: a tap explains, a drag does nothing
     // a finger wobbles more than a mouse, so a tap gets more slack before it becomes a drag
     const touch = e.pointerType !== 'mouse';
     drag = {
@@ -1224,7 +1386,10 @@
     else if (act === 'run') setRun(t.dataset.dr === 'true');
     else if (act === 'move') place(Number(t.dataset.t), st.routes[t.dataset.t].length);
     else if (act === 'unassign') unassign();
-    else if (act === 'cancel') { st.sel = null; render(); }
+    else if (act === 'cancel') { st.sel = null; st.hint = null; render(); }
+    else if (act === 'coach') coach();
+    else if (act === 'rework') rework(false);
+    else if (act === 'rework-coach') rework(true);
     else if (act === 'opt') { closePanel(); st.view = 'opt'; render(); }
     else if (act === 'mine') { st.view = 'mine'; render(); }
     else if (act === 'results') { st.view = 'mine'; render(); showResult(); }
@@ -1241,7 +1406,7 @@
   });
 
   $('runBtn').addEventListener('click', () => {
-    if (st.phase === 'run') finishRun();
+    if (st.phase === 'run') st.runEnd();
     else if (st.phase === 'result') { st.view = 'mine'; render(); showResult(); }
     else if (st.phase === 'plan' && !allIn() && !st.queue.length) nextCallNow();
     else if (st.phase === 'plan') startRun();
@@ -1252,7 +1417,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !st) return;
     if (!$('overlay').hidden && st.phase !== 'intro') closePanel();
-    else if (st.sel) { st.sel = null; render(); }
+    else if (st.sel) { st.sel = null; st.hint = null; render(); }
   });
   addEventListener('hashchange', () => load(location.hash.slice(1)));
 
@@ -1260,7 +1425,8 @@
   const hot = window.claude && window.claude.hot;
   if (hot && hot.snapshot) {
     hot.snapshot(() => st && st.phase === 'plan'
-      ? { levelId: st.levelId, pace: st.pace, elapsed: st.elapsed, arrived: st.arrived, routes: st.routes, queue: st.queue, missed: st.missed, holdUntil: st.holdUntil }
+      ? { levelId: st.levelId, pace: st.pace, elapsed: st.elapsed, arrived: st.arrived, routes: st.routes, queue: st.queue, missed: st.missed, holdUntil: st.holdUntil,
+        now: st.now, coached: st.coached, reworking: st.reworking, unplaced: st.unplaced }
       : {});
   }
 
@@ -1271,7 +1437,9 @@
       Object.assign(st, {
         phase: 'plan', coach: false, pace: data.pace || 'live', elapsed: data.elapsed, arrived: data.arrived, routes: data.routes,
         queue: data.queue, missed: data.missed, holdUntil: data.holdUntil,
+        now: data.now || T0, coached: !!data.coached, reworking: !!data.reworking, unplaced: data.unplaced || [],
       });
+      if (st.now > T0 || st.reworking) st.scn = E.reveal(st.scn, st.reworking ? 24 * 60 : st.now);
       render();
       startTimer();
       return;

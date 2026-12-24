@@ -84,6 +84,20 @@ SVG, plays inside an `<img>`), for articles and posts. Redraw it with `npm run r
 - **My dispatcher card** draws that progress as an image in the player's
   browser, to share, download or post. Nothing is uploaded by the game.
 
+### Curveballs and the coach
+
+- Level 5 and the daily board have **curveballs**: a site gets blocked, County
+  backs up, a customer calls for same-day service. The day stops at each one
+  and the player re-plans. Jobs a truck has already set off for are locked.
+- The optimizer plays those days the same way: a morning plan made without
+  knowing what is coming, then a re-plan at each curveball (`optimizeDay`).
+  Stars compare like with like.
+- **Coach me** (once every call is in) shows the single change worth the most
+  dollars on the player's own board, and why (`bestMove`). The results name
+  that move too, and **Keep working this board** goes back to fix the board
+  instead of starting over. A day that used the coach, or a rework of a day
+  with curveballs, is practice: it shows stars but records nothing.
+
 ### Boards players build
 
 - **Build a board** (in the levels list, or `#build`) lets anyone drop up to 24
